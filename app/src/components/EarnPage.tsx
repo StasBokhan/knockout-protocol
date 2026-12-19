@@ -9,12 +9,15 @@ export function EarnPage({
   busy,
   onDeposit,
   onWithdraw,
+  closedReason,
 }: {
   state: ProtocolState;
   wallet: Wallet | null;
   busy: boolean;
   onDeposit: (amount: bigint) => void;
   onWithdraw: (amount: bigint) => void;
+  /** Set when this app does not take deposits from the connected wallet (closed pilot). */
+  closedReason?: string;
 }) {
   const v = state.vault;
   const u = state.user;
@@ -25,8 +28,12 @@ export function EarnPage({
   const live = state.series.filter((s) => !s.settled && s.active);
   const rate = live.length ? live.reduce((a, s) => a + Number(s.financingRate) / 1e18, 0) / live.length : 0;
   const utilization = v.utilizationBps / 100;
-  const limit = mode === "deposit" ? (u?.usdg ?? 0n) : (u?.maxWithdraw ?? 0n);
+  const maxUtilization = v.maxUtilizationBps / 100;
+  const depositRoom = u ? (u.maxDeposit < u.usdg ? u.maxDeposit : u.usdg) : 0n;
+  const limit = mode === "deposit" ? depositRoom : (u?.maxWithdraw ?? 0n);
   const tooMuch = value !== null && value > limit;
+  const depositsShut = v.depositsPaused || v.totalAssets >= v.depositCap;
+  const blocked = mode === "deposit" && (!!closedReason || depositsShut);
 
   return (
     <div className="earn">
@@ -70,9 +77,11 @@ export function EarnPage({
         </dl>
         <div className="meter" aria-label={`Utilization ${pct(utilization)}`}>
           <div className="meter-fill" style={{ width: `${Math.min(100, utilization)}%` }} />
-          <div className="meter-cap" style={{ left: "90%" }} title="Lending stops at 90%" />
+          <div className="meter-cap" style={{ left: `${maxUtilization}%` }} title={`Lending stops at ${pct(maxUtilization, 0)}`} />
         </div>
-        <p className="meter-caption">Lending stops at 90% use, so part of the vault can always be withdrawn.</p>
+        <p className="meter-caption">
+          Lending stops at {pct(maxUtilization, 0)} use, so part of the vault can always be withdrawn.
+        </p>
       </section>
 
       <section className="vault-panel" aria-label="Deposit or withdraw">
@@ -86,6 +95,14 @@ export function EarnPage({
         {v.lossPending && (
           <p className="notice">A knock-out is being executed. Deposits and withdrawals resume right after.</p>
         )}
+        {mode === "deposit" && (closedReason || depositsShut) && (
+          <p className="notice">
+            {closedReason ??
+              (v.depositsPaused
+                ? "Deposits are closed for now. Withdrawals still work."
+                : `The vault is full: deposits are capped at ${usdg(v.depositCap)} USDG.`)}
+          </p>
+        )}
         <label className="amount-field">
           <span>Amount</span>
           <span className="amount-input">
@@ -94,12 +111,14 @@ export function EarnPage({
           </span>
         </label>
         <p className="field-hint">
-          {mode === "deposit" ? `Wallet: ${usdg(u?.usdg ?? 0n)} USDG` : `You can withdraw ${usdg(u?.maxWithdraw ?? 0n)} USDG now`}
+          {mode === "deposit"
+            ? `Wallet: ${usdg(u?.usdg ?? 0n)} USDG${u && !depositsShut && u.maxDeposit < u.usdg ? `, room left in the vault: ${usdg(u.maxDeposit)} USDG` : ""}`
+            : `You can withdraw ${usdg(u?.maxWithdraw ?? 0n)} USDG now`}
         </p>
         <button
           type="button"
           className="primary"
-          disabled={!wallet || !value || tooMuch || busy || v.lossPending}
+          disabled={!wallet || !value || tooMuch || busy || v.lossPending || blocked}
           onClick={() => value && (mode === "deposit" ? onDeposit(value) : onWithdraw(value))}
         >
           {busy ? "Working…" : mode === "deposit" ? "Deposit" : "Withdraw"}

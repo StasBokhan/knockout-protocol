@@ -16,6 +16,7 @@ import { AgentsPage, ActivityFeed } from "./components/AgentsPage";
 import { EarnPage } from "./components/EarnPage";
 import { Holdings } from "./components/Holdings";
 import { Ladder } from "./components/Ladder";
+import { OwnerPage, type Act } from "./components/OwnerPage";
 import { RollPanel, type RollQuote } from "./components/RollPanel";
 import { TestnetStart } from "./components/TestnetStart";
 import { SeriesTable } from "./components/SeriesTable";
@@ -27,7 +28,9 @@ import { readState, type Holding, type ProtocolState } from "./protocol";
 
 type Boot = { d: Deployment; chain: Chain; pc: PublicClient };
 type Toast = { id: number; text: string; tone: "info" | "ok" | "error" };
-type Tab = "trade" | "earn" | "agents";
+type Tab = "trade" | "earn" | "agents" | "owner";
+
+const same = (a?: string | null, b?: string | null) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
 
 export default function App() {
   const [boot, setBoot] = useState<Boot | null>(null);
@@ -172,6 +175,8 @@ function Desk({ d, chain, pc }: Boot) {
       return "Minted 10,000 test USDG.";
     });
 
+  const act: Act = (work) => run(() => work((t) => push(t)));
+
   const onDeposit = (amount: bigint) =>
     run(async () => {
       if (!wallet) throw new Error("Connect a wallet first.");
@@ -200,15 +205,24 @@ function Desk({ d, chain, pc }: Boot) {
   const rolling = state?.user?.holdings.find((h) => h.series.id === rollingId && !h.series.knockedOut) ?? null;
   const activity = state ? store.activity(wallet?.address ?? null) : [];
   const costs = wallet ? store.costBasis(wallet.address) : undefined;
+  // The owner panel shows for the engine's owner, and for the wallet it is being handed to.
+  const isAdmin = !!wallet && !!state && (same(state.admin.owner, wallet.address) || same(state.admin.pendingOwner, wallet.address));
+  // Closed pilot: this app only trades and takes deposits for the owner and the allowlist. The contracts themselves
+  // stay permissionless; the open interest and deposit caps bound what anyone can put in.
+  const pilotAllowed =
+    !d.pilot ||
+    (!!wallet && [d.owner, state?.admin.owner, state?.admin.pendingOwner, ...(d.allowlist ?? [])].some((a) => same(a, wallet.address)));
+  const tabs: Tab[] = isAdmin ? ["trade", "earn", "agents", "owner"] : ["trade", "earn", "agents"];
+  const shownTab: Tab = tab === "owner" && !isAdmin ? "trade" : tab;
 
   return (
     <div className="desk">
       <header className="masthead">
         <span className="wordmark">Knockout</span>
         <nav aria-label="Sections">
-          {(["trade", "earn", "agents"] as const).map((t) => (
-            <button key={t} type="button" aria-current={tab === t ? "page" : undefined} onClick={() => setTab(t)}>
-              {t === "trade" ? "Trade" : t === "earn" ? "Earn" : "Agents"}
+          {tabs.map((t) => (
+            <button key={t} type="button" aria-current={shownTab === t ? "page" : undefined} onClick={() => setTab(t)}>
+              {t === "trade" ? "Trade" : t === "earn" ? "Earn" : t === "agents" ? "Agents" : "Owner"}
             </button>
           ))}
         </nav>
@@ -252,6 +266,12 @@ function Desk({ d, chain, pc }: Boot) {
               Robinhood Chain testnet. USDG and SPY here are test tokens with no value, and the SPY price is relayed from
               Chainlink on mainnet. The contracts are not audited.
             </p>
+          ) : d.pilot ? (
+            <p>
+              Closed pilot on Robinhood Chain mainnet: real USDG and real Stock Tokens, unaudited contracts and small limits.
+              Stock Tokens are not available to US persons and are restricted in other countries, including Canada, the UK
+              and Switzerland.
+            </p>
           ) : (
             <p>
               Stock Tokens are not available to US persons and are restricted in other countries, including Canada, the
@@ -269,7 +289,7 @@ function Desk({ d, chain, pc }: Boot) {
 
       {!state ? (
         <p className="loading">Reading the chain…</p>
-      ) : tab === "trade" ? (
+      ) : shownTab === "trade" ? (
         <main className="trade">
           <div className="quote-line">
             <span className="ticker">{state.market.symbol}</span>
@@ -320,7 +340,20 @@ function Desk({ d, chain, pc }: Boot) {
                   onFaucet={onFaucet}
                 />
               )}
-              {rolling ? (
+              {!pilotAllowed ? (
+                <section className="trade-panel pilot-gate" aria-label="Closed pilot">
+                  <h2>Closed pilot</h2>
+                  <p className="subhead">
+                    Trading on mainnet is open to the team's wallets only while the protocol runs with small limits. Everything
+                    else on this page is live.
+                  </p>
+                  {!wallet && (
+                    <button type="button" className="primary" onClick={() => chooseWallet("browser")}>
+                      Connect an allowed wallet
+                    </button>
+                  )}
+                </section>
+              ) : rolling ? (
                 <RollPanel
                   key={rolling.series.id}
                   pc={pc}
@@ -350,9 +383,29 @@ function Desk({ d, chain, pc }: Boot) {
             </div>
           </div>
         </main>
-      ) : tab === "earn" ? (
+      ) : shownTab === "earn" ? (
         <main>
-          <EarnPage state={state} wallet={wallet} busy={busy} onDeposit={onDeposit} onWithdraw={onWithdraw} />
+          <EarnPage
+            state={state}
+            wallet={wallet}
+            busy={busy}
+            onDeposit={onDeposit}
+            onWithdraw={onWithdraw}
+            closedReason={pilotAllowed ? undefined : "Closed pilot: deposits are open to the team's wallets only for now."}
+          />
+        </main>
+      ) : shownTab === "owner" && wallet ? (
+        <main>
+          <OwnerPage
+            pc={pc}
+            d={d}
+            state={state}
+            wallet={wallet}
+            busy={busy}
+            refreshKey={refreshKey}
+            act={act}
+            onGoToEarn={() => setTab("earn")}
+          />
         </main>
       ) : (
         <main>

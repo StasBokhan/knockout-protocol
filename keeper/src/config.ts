@@ -33,9 +33,9 @@ export type Config = z.infer<typeof schema>;
  *   ENGINE_ADDRESS       TurboEngine (or DEPLOYMENT_FILE with { engine })
  *   KEEPER_PRIVATE_KEY   key that sends knockOut transactions (needs a little ETH for gas)
  *   POLL_MS              how often to check, in ms (default 2000)
- *   RELIST               "true" to list fresh series after a knock-out. The key must own the engine.
+ *   RELIST               "true" to list fresh series after a knock-out. The key must be the engine's keeper or owner.
  *   LADDER               "true" to keep every level listed near the price on each pass: missing levels get a new
- *                        series, and a series that drifted onto a covered level is retired. The key must own the engine.
+ *                        series, and a series that drifted onto a covered level is retired. The key must be the engine's keeper or owner.
  *   LEVELS               leverage levels to keep listed (default 3,5,10,15)
  *   BARRIER_BUFFER_BPS   barrier above the financing level for new series (default 500 = 5%)
  *   FINANCING_RATE       annual financing rate for new series (default 0.07)

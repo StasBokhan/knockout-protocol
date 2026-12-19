@@ -1,0 +1,57 @@
+# Mainnet keeper for the closed pilot: every 5 minutes it knocks out every series whose barrier was touched and
+# keeps 3x/5x/10x listed near the price. Needs the repository secret MAINNET_KEEPER_KEY: the key set as the
+# engine's keeper (it can list and retire series, nothing else), never the owner's key.
+# GitHub can delay scheduled runs by several minutes. That is acceptable while the limits are small; before the
+# limits go up, run the keeper on an always-on server as well (keeper/Dockerfile, docs/MAINNET.md).
+# Optional repository variable MAINNET_RPC_URL, e.g. an Alchemy endpoint (the public RPC is rate-limited).
+name: Mainnet keeper
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mainnet-keeper
+  cancel-in-progress: false
+
+jobs:
+  keeper:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      KEEPER_PRIVATE_KEY: ${{ secrets.MAINNET_KEEPER_KEY }}
+    steps:
+      - name: Skip until the keeper key is set
+        if: env.KEEPER_PRIVATE_KEY == ''
+        run: echo "::notice::Set the MAINNET_KEEPER_KEY repository secret to run the mainnet keeper."
+      - uses: actions/checkout@v4
+        if: env.KEEPER_PRIVATE_KEY != ''
+      - name: Skip until there is a mainnet deployment
+        id: deployed
+        if: env.KEEPER_PRIVATE_KEY != ''
+        run: |
+          if [ -f contracts/deployments/mainnet.json ]; then echo "yes=true" >> "$GITHUB_OUTPUT";
+          else echo "::notice::No contracts/deployments/mainnet.json yet."; fi
+      - uses: actions/setup-node@v4
+        if: steps.deployed.outputs.yes == 'true'
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: keeper/package-lock.json
+      - name: Build the keeper
+        if: steps.deployed.outputs.yes == 'true'
+        working-directory: keeper
+        run: npm ci && npm run build
+      - name: One pass (knock out, keep the ladder)
+        if: steps.deployed.outputs.yes == 'true'
+        working-directory: keeper
+        env:
+          RPC_URL: ${{ vars.MAINNET_RPC_URL || 'https://rpc.mainnet.chain.robinhood.com' }}
+          DEPLOYMENT_FILE: ../contracts/deployments/mainnet.json
+          LADDER: "true"
+          LEVELS: "3,5,10"
+        run: node dist/index.js --once

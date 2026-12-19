@@ -58,7 +58,7 @@ export type Clients = Awaited<ReturnType<typeof makeClients>>;
  * 1. every series whose barrier has been touched (getSeries reports it as knocked out) is knocked out on-chain;
  * 2. with the ladder on, every leverage level is kept listed near the price (missing levels get a series, drifted
  *    duplicates are retired); with only relisting on, levels lost to a knock-out are listed again.
- * knockOut is permissionless; listing and retiring need the engine owner's key.
+ * knockOut is permissionless; listing and retiring need the engine's keeper key (setKeeper) or the owner's.
  */
 export class Keeper {
   private readonly engine: Address;
@@ -137,7 +137,7 @@ export class Keeper {
     result.relayed = { price, updatedAt: Number(updatedAt), txHash: hash };
   }
 
-  /** Keeps one active series near every level for `underlying`, as the engine owner. */
+  /** Keeps one active series near every level for `underlying`, as the engine's keeper. */
   private async ladder(underlying: Address, pricingId: bigint, result: TickResult) {
     let spot: bigint;
     const active: { id: bigint; leverage: number }[] = [];

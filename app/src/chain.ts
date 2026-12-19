@@ -24,23 +24,39 @@ export type Deployment = {
   spy: Address;
   /** Robinhood Chain testnet: test USDG anyone can mint and a price relayed from mainnet. */
   testnet?: boolean;
+  /** Closed mainnet pilot: this app only lets the owner and `allowlist` trade or deposit. */
+  pilot?: boolean;
+  allowlist?: Address[];
+  /** The owner the deployer handed the contracts to (pending until accepted). */
+  owner?: Address;
+  oracle?: Address;
+  swapAdapter?: Address;
+  keeper?: Address;
 };
 
 export const TESTNET_FAUCET = "https://faucet.testnet.chain.robinhood.com";
-const EXPLORERS: Record<number, string> = { 46630: "https://explorer.testnet.chain.robinhood.com" };
-
-/** Link to a transaction on the chain's explorer, if it has one. */
-export function explorerTx(d: Deployment, hash: string): string | null {
-  const base = EXPLORERS[d.chainId];
-  return base ? `${base}/tx/${hash}` : null;
-}
+const EXPLORERS: Record<number, string> = {
+  4663: "https://robinhoodchain.blockscout.com",
+  46630: "https://explorer.testnet.chain.robinhood.com",
+};
 
 export const RPC_URL: string = import.meta.env.VITE_RPC_URL ?? "http://127.0.0.1:8545";
 
+export const isLocalNode = /\/\/(127\.0\.0\.1|localhost)(:|\/|$)/.test(RPC_URL);
+
+/** Link to a transaction or address on the chain's explorer, if it has one (a local fork has none). */
+export function explorerTx(d: Deployment, hash: string): string | null {
+  const base = isLocalNode ? undefined : EXPLORERS[d.chainId];
+  return base ? `${base}/tx/${hash}` : null;
+}
+
+export function explorerAddress(d: Deployment, address: string): string | null {
+  const base = isLocalNode ? undefined : EXPLORERS[d.chainId];
+  return base ? `${base}/address/${address}` : null;
+}
+
 /** Anvil's public dev account #2, funded with USDG by the demo scripts. Only offered on a local node. */
 const DEMO_TRADER_KEY = "0x5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a";
-
-export const isLocalNode = /\/\/(127\.0\.0\.1|localhost)(:|\/|$)/.test(RPC_URL);
 
 export async function loadDeployment(): Promise<Deployment> {
   // Relative to the app's base path, so the same build works at / and under a GitHub Pages project path.

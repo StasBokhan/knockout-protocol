@@ -15,6 +15,7 @@ A turbo is a leveraged position packaged as an ERC-20. There are no margin calls
 | `keeper/` | Keeper bot: knocks out series whose barrier was touched, and can relist leverage levels as the issuer | done, tested |
 | `app/` | dApp: trade turbos on a live knock-out ladder, deposit into the LP vault, watch the agent trade | done, browser-tested on the fork |
 | Robinhood Chain testnet | Public deployment with the production contracts, a relayed mainnet SPY price and a keeper on GitHub Actions | live, verified, see [`docs/TESTNET.md`](docs/TESTNET.md) |
+| Robinhood Chain mainnet | Closed pilot: small limits, ownership on the owner's wallet, keeper with a list-and-retire role only | deploy script rehearsed on a fork, see [`docs/MAINNET.md`](docs/MAINNET.md) |
 
 **Try it on Robinhood Chain testnet:** https://stasbokhan.github.io/knockout-protocol/ (test tokens, live SPY price relayed from Chainlink on mainnet). Engine [`0xD2C4…3083`](https://explorer.testnet.chain.robinhood.com/address/0xD2C4aFb034a0537ef5c021EA9b27C986c7Fb3083), all addresses in [`docs/TESTNET.md`](docs/TESTNET.md).
 
@@ -85,18 +86,20 @@ For a 10x turbo the premium is a tenth of the notional, so a round trip on a typ
 
 ```bash
 ./setup.sh                                   # Solidity deps + npm packages, builds both parts
-cd contracts && forge test                   # 106 tests: unit, fuzz and invariant (fork tests skip)
+cd contracts && forge test                   # 113 tests: unit, fuzz and invariant (fork tests skip)
 RH_RPC_URL=https://rpc.mainnet.chain.robinhood.com forge test --match-path "test/fork/*"
 RH_RESEARCH=1 RH_RPC_URL=... forge test --match-test ExecutionCostByPoolAndSize -vv   # the cost table above
 cd .. && ./scripts/e2e.sh                    # Anvil + real engine + a real MCP client calling every tool
+./scripts/mainnet-rehearsal.sh               # the mainnet deployment and the owner's first steps, on a fork
 ```
 
-- **Engine and vault** (55 tests): exact quotes and refunds, vault accounting, financing accrual, pro-rata residuals, gap losses with and without insurance, every revert path, market hours, stale and paused oracles, guardian pause, a lying-adapter test, and rolls in both directions (value kept up to the fee, no DEX call, exact quotes, de-risking still works when the vault and open interest are full).
+- **Engine and vault** (56 tests): exact quotes and refunds, vault accounting, financing accrual, pro-rata residuals, gap losses with and without insurance, every revert path, market hours, stale and paused oracles, guardian pause, the keeper role's limits, a lying-adapter test, and rolls in both directions (value kept up to the fee, no DEX call, exact quotes, de-risking still works when the vault and open interest are full).
 - **Invariants** (7, 6,400 random calls each, including rolls): turbo supply equals stock units, the stock balance equals open interest, the engine's USDG equals insurance plus treasury plus residuals, total debt equals the sum of series debt, no bad debt with prompt knock-outs, the vault share price never drops, and every quoted roll goes through.
 - **Agent layer** (44): guard limits on both the reference mock engine and the real engine, including rolls and a fuzz test that daily loss never exceeds the daily limit.
 - **Fork** (7 + 2 research): Chainlink feed, sanity band, routed round trip, exact router quotes, pool validation, full turbo lifecycle on real SPY, a roll that moves no SPY, and a check that routing never loses to the best single pool.
-- **MCP** (11 unit + 16 end-to-end), plus the 15-step demo rehearsal on a mainnet fork (`scripts/fork-rehearsal.sh`).
-- **Keeper** (5 unit + 3 end-to-end) and a **dApp** smoke test that clicks through real flows in Chrome against the fork.
+- **MCP** (14 unit + 16 end-to-end), plus the 15-step demo rehearsal on a mainnet fork (`scripts/fork-rehearsal.sh`).
+- **Keeper** (6 unit + 3 end-to-end) and two **dApp** smoke tests in Chrome against a fork: the trading flows (`app/scripts/ui-smoke.mjs`) and the mainnet owner's first steps, from accepting ownership to the closed-pilot gate (`app/scripts/owner-smoke.mjs`).
+- **Mainnet rehearsal** (`scripts/mainnet-rehearsal.sh`): the exact mainnet deployment on a fork, ownership accepted and the deployer left with no rights, the vault seeded and closed, a trade through the real pools (buy, sell, roll, sell), and the keeper listing a missing level with its keeper-only key.
 
 ## The dApp
 
@@ -116,7 +119,7 @@ On a local node the app offers a funded demo trader (Anvil's dev account #2), so
 
 ## Keeper
 
-`knockOut` is permissionless, but someone has to call it the moment a barrier is touched. The keeper checks the live series every couple of seconds and knocks out every touched one. With `RELIST=true` and the engine owner's key, it also lists a fresh series at the current price for each leverage level that lost its series. With `LADDER=true` it keeps every level listed near the price on each pass, so there is always a series to buy or roll into: a level without a series gets one, and a series that drifted onto a level that is already covered stops taking new buyers. On testnet it also relays Chainlink's mainnet SPY round into the testnet price feed (`RELAY_SOURCE_FEED`).
+`knockOut` is permissionless, but someone has to call it the moment a barrier is touched. The keeper checks the live series every couple of seconds and knocks out every touched one. With `RELIST=true` and the engine's keeper key (`setKeeper`; the owner's key also works), it also lists a fresh series at the current price for each leverage level that lost its series. With `LADDER=true` it keeps every level listed near the price on each pass, so there is always a series to buy or roll into: a level without a series gets one, and a series that drifted onto a level that is already covered stops taking new buyers. On testnet it also relays Chainlink's mainnet SPY round into the testnet price feed (`RELAY_SOURCE_FEED`).
 
 ```bash
 cd keeper && npm run build
@@ -125,6 +128,8 @@ node dist/index.js --once               # a single pass, e.g. from cron
 ```
 
 `scripts/keeper-e2e.sh` tests it on a local chain: nothing happens while barriers hold; when a price crashes through two barriers, any address can knock both series out; and only the owner can relist.
+
+The keeper role lets the owner stay a cold wallet: the bot key can create and retire series and nothing else, and the listing checks (barrier buffer, a barrier below the price, a capped financing rate) bind it like the owner. On mainnet it runs from the **Mainnet keeper** workflow or as an always-on container (`keeper/Dockerfile`), see [`docs/MAINNET.md`](docs/MAINNET.md).
 
 ## Agent layer
 
@@ -183,13 +188,16 @@ This runs the real contracts against real SPY, real USDG, the three real Uniswap
 | `ENGINE_ADDRESS` / `GUARD_ADDRESS` | turbo engine and the agent's guard |
 | `AGENT_PRIVATE_KEY` | the agent's key. Omit it for read-only mode (then set `AGENT_ADDRESS`) |
 | `DEPLOYMENT_FILE` | JSON with `engine`, `guard`, `chainId` (overridden by the variables above) |
+| `KNOCKOUT_NETWORK` | `testnet` or `mainnet`: use that deployment from this repository and its public RPC |
 
-## Proposed parameters for a SPY beta
+## Parameters for SPY on mainnet
+
+The closed pilot uses these, with a 2 SPY open-interest cap and a 2,000 USDG deposit cap ([`docs/MAINNET.md`](docs/MAINNET.md)); the right-hand values are where they can go once the limits are raised.
 
 | Parameter | Value | Why |
 | --- | --- | --- |
 | Barrier buffer `B / F` | ≥ 1.05 | covers the 0.5% oracle deviation, the routed sale's fees and impact, and a margin for gaps |
-| `executionCostBps` | 30–50 | routed fees plus impact up to about 40 SPY per order; whatever is not used is refunded |
+| `executionCostBps` | 60 | the pools trade continuously while the feed moves in 0.5% steps, so fills can sit up to 0.5% above the oracle, plus routed fees; whatever is not used is refunded |
 | `maxDeviationBps` / `knockOutDeviationBps` | 150 / 400 | nested bands; `1.05 × (1 − 4%) ≥ 1` |
 | `maxStaleness` | 26 h | the feed's heartbeat is 24 h on market days |
 | Open-interest cap | about 250 SPY | a full knock-out sale routed across the three pools stays near 1% |
@@ -201,17 +209,17 @@ This runs the real contracts against real SPY, real USDG, the three real Uniswap
 
 - **Unaudited.** No real money before an audit.
 - **Long only.** Shorts need stock borrowing, which does not exist on-chain yet.
-- **Rolls need targets.** A roll can only go into a series that exists and is clear of the price. The keeper relists levels after knock-outs, but nothing yet keeps a full ladder around the price.
-- **Contract size.** `TurboEngine` is at 23,995 of the 24,576 bytes a contract may have. The next features (in-kind redeem, shorts) need the quote functions moved into a separate lens contract.
+- **Rolls need targets.** A roll can only go into a series that exists and is clear of the price. The ladder keeper keeps every level listed near the price, but right after a sharp move a target can be missing until its next pass.
+- **Contract size.** `TurboEngine` is at 24,213 of the 24,576 bytes a contract may have. The next features (in-kind redeem, shorts) need the quote functions moved into a separate lens contract.
 - **Trusted owner.** The owner can change the price feed and swap adapter. Put the owner behind a multisig and a timelock before launch.
 - Market hours are a weekly window: holidays need a guardian pause, and DST needs an owner update.
 - The daily agent limit resets at 00:00 UTC, so around midnight an agent can use two days' limits back to back.
-- Before mainnet, confirm the standard RHSPY proxy (versus the SVR variant) on Chainlink's address page and configure the sequencer uptime feed.
+- Both RHSPY/USD proxies read the same aggregator, and Chainlink publishes no L2 sequencer uptime feed for Robinhood Chain, so the oracle runs without that check: a sequencer outage delays knock-outs, and the insurance fund covers gaps.
 - Stock Tokens are not available to US persons and are restricted in other countries (including Canada, the UK and Switzerland). A public front end needs geofencing.
 
 ## Next steps
 
-1. Mainnet deploy script with the parameters above, a multisig owner and a timelock.
-2. A ladder keeper that keeps series at 3x, 5x and 10x around the price, so there is always a roll target, and a look at the fee level now that pool fees are small.
+1. Run the closed mainnet pilot ([`docs/MAINNET.md`](docs/MAINNET.md)), with the keeper on an always-on server.
+2. Audit, legal review, a Safe multisig owner with a timelock, then raise the limits.
 3. Server-side geofencing for the hosted dApp, and an indexer instead of reading events from the chain in the browser.
-4. Audit, then a capped mainnet beta on SPY.
+4. A look at the fee level now that pool fees are small, and more underlyings once SPY has a track record.

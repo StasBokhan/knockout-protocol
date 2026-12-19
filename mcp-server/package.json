@@ -15,7 +15,7 @@
     "dev": "tsx src/index.ts",
     "abis": "node scripts/export-abis.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run test/math.test.ts",
+    "test": "vitest run test/math.test.ts test/config.test.ts",
     "test:e2e": "E2E=1 vitest run test/e2e.test.ts"
   },
   "engines": {

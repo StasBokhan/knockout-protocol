@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 
@@ -31,16 +31,21 @@ const PUBLIC_RPC: Record<number, string> = {
  *   AGENT_PRIVATE_KEY  the agent's session key (omit for read-only mode)
  *   AGENT_ADDRESS      agent address for read-only mode
  *   DEPLOYMENT_FILE    optional JSON with { engine, guard, chainId } (e.g. contracts/deployments/local.json)
- *   KNOCKOUT_NETWORK   "testnet" to use the public Robinhood Chain testnet deployment in this repository
+ *   KNOCKOUT_NETWORK   "testnet" or "mainnet" to use that Robinhood Chain deployment from this repository
  */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   let fromFile: { engine?: string; guard?: string; chainId?: number } = {};
+  const network = env.KNOCKOUT_NETWORK;
+  if (network && network !== "testnet" && network !== "mainnet") {
+    throw new Error(`KNOCKOUT_NETWORK must be "testnet" or "mainnet", got "${network}"`);
+  }
   const deploymentFile =
     env.DEPLOYMENT_FILE ??
-    (env.KNOCKOUT_NETWORK === "testnet"
-      ? fileURLToPath(new URL("../../contracts/deployments/testnet.json", import.meta.url))
-      : undefined);
+    (network ? fileURLToPath(new URL(`../../contracts/deployments/${network}.json`, import.meta.url)) : undefined);
   if (deploymentFile) {
+    if (!env.DEPLOYMENT_FILE && !existsSync(deploymentFile)) {
+      throw new Error(`No ${network} deployment in this repository yet (${deploymentFile}). Pull the latest version.`);
+    }
     fromFile = JSON.parse(readFileSync(deploymentFile, "utf8"));
   }
   const chainId = Number(env.CHAIN_ID ?? fromFile.chainId ?? 31337);

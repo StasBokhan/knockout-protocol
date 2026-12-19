@@ -1,0 +1,30 @@
+# Verifies the mainnet contracts on Robinhood Chain's explorer (robinhoodchain.blockscout.com). Run it by hand
+# after a deployment: Actions > "Verify mainnet contracts" > Run workflow. It uses the committed
+# contracts/deployments/mainnet-created.json (names, addresses and init code of everything the deploy created) and
+# compiles the same sources, so the explorer can match the bytecode.
+name: Verify mainnet contracts
+
+on:
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: foundry-rs/foundry-toolchain@v1
+      - name: Build the contracts (same compiler and library versions as the deployment)
+        working-directory: contracts
+        run: |
+          forge install foundry-rs/forge-std@v1.18.0 --no-git
+          forge install OpenZeppelin/openzeppelin-contracts@v5.1.0 --no-git
+          forge build
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verify on Blockscout
+        run: node scripts/verify-contracts.mjs mainnet
