@@ -9,8 +9,10 @@ export type Activity = {
   time: number;
   tx: Hash;
   actor: "agent" | "you" | "trader" | "protocol";
-  kind: "bought" | "sold" | "collected" | "knockedOut";
+  kind: "bought" | "sold" | "collected" | "knockedOut" | "rolled";
   seriesId: number;
+  toSeriesId?: number; // rolls: the series the turbos moved into
+  paid?: boolean; // rolls: true if the holder paid `usdg`, false if they received it
   turbos?: bigint;
   usdg?: bigint;
   leverage?: number;
@@ -20,6 +22,18 @@ export type Activity = {
 type MintLog = { block: bigint; logIndex: number; tx: Hash; seriesId: number; payer: Address; to: Address; usdg: bigint; turbos: bigint };
 type RedeemLog = { block: bigint; logIndex: number; tx: Hash; seriesId: number; from: Address; usdg: bigint; turbos: bigint };
 type KnockLog = { block: bigint; logIndex: number; tx: Hash; seriesId: number; price: bigint };
+type RollLog = {
+  block: bigint;
+  logIndex: number;
+  tx: Hash;
+  fromId: number;
+  toId: number;
+  holder: Address;
+  to: Address;
+  turbos: bigint;
+  usdgOut: bigint;
+  usdgIn: bigint;
+};
 type GuardLog = {
   block: bigint;
   logIndex: number;
@@ -40,6 +54,7 @@ export class EventStore {
   private mints: MintLog[] = [];
   private redeems: RedeemLog[] = [];
   private knocks: KnockLog[] = [];
+  private rolls: RollLog[] = [];
   private guardLogs: GuardLog[] = [];
   private times = new Map<bigint, number>();
 
@@ -52,10 +67,11 @@ export class EventStore {
     const range = { fromBlock: this.next, toBlock };
     const engine = { address: this.d.engine, abi: turboEngineAbi } as const;
     const guard = { address: this.d.guard, abi: agentGuardAbi } as const;
-    const [minted, redeemed, knocked, opened, closed] = await Promise.all([
+    const [minted, redeemed, knocked, rolled, opened, closed] = await Promise.all([
       pc.getContractEvents({ ...engine, eventName: "Minted", ...range }),
       pc.getContractEvents({ ...engine, eventName: "Redeemed", ...range }),
       pc.getContractEvents({ ...engine, eventName: "KnockedOut", ...range }),
+      pc.getContractEvents({ ...engine, eventName: "Rolled", ...range }),
       pc.getContractEvents({ ...guard, eventName: "TurboOpened", ...range }),
       pc.getContractEvents({ ...guard, eventName: "TurboClosed", ...range }),
     ]);
@@ -73,6 +89,19 @@ export class EventStore {
       this.redeems.push({ ...base(l), seriesId: Number(a.seriesId), from: a.from!, usdg: a.usdgOut!, turbos: a.turbosIn! });
     }
     for (const l of knocked) this.knocks.push({ ...base(l), seriesId: Number(l.args.seriesId), price: l.args.price! });
+    for (const l of rolled) {
+      const a = l.args;
+      this.rolls.push({
+        ...base(l),
+        fromId: Number(a.fromId),
+        toId: Number(a.toId),
+        holder: a.holder!,
+        to: a.to!,
+        turbos: a.turbos!,
+        usdgOut: a.usdgOut!,
+        usdgIn: a.usdgIn!,
+      });
+    }
     for (const l of opened) {
       const a = l.args;
       this.guardLogs.push({
@@ -89,7 +118,9 @@ export class EventStore {
       this.guardLogs.push({ ...base(l), kind: "sold", seriesId: Number(a.seriesId), usdg: a.usdgOut!, turbos: a.turbosIn! });
     }
 
-    const blocks = new Set([...minted, ...redeemed, ...knocked, ...opened, ...closed].map((l) => l.blockNumber));
+    const blocks = new Set(
+      [...minted, ...redeemed, ...knocked, ...rolled, ...opened, ...closed].map((l) => l.blockNumber),
+    );
     await Promise.all(
       [...blocks]
         .filter((b) => !this.times.has(b))
@@ -98,15 +129,32 @@ export class EventStore {
     this.next = toBlock + 1n;
   }
 
-  /** Average-cost basis per series for `owner`, from their mints and redeems. */
+  /** Average-cost basis per series for `owner`, from their mints, redeems and rolls. A roll carries the basis
+   *  over to the new series, plus what the roll cost or minus what it paid out. */
   costBasis(owner: Address): Map<number, bigint> {
     const state = new Map<number, { cost: bigint; units: bigint }>();
+    const get = (id: number) => state.get(id) ?? { cost: 0n, units: 0n };
     const events = [
       ...this.mints.filter((m) => m.to === owner).map((m) => ({ ...m, side: "buy" as const })),
       ...this.redeems.filter((r) => r.from === owner).map((r) => ({ ...r, side: "sell" as const })),
+      ...this.rolls.filter((r) => r.holder === owner || r.to === owner).map((r) => ({ ...r, side: "roll" as const })),
     ].sort(order);
     for (const e of events) {
-      const s = state.get(e.seriesId) ?? { cost: 0n, units: 0n };
+      if (e.side === "roll") {
+        let moved = 0n;
+        if (e.holder === owner) {
+          const from = get(e.fromId);
+          moved = from.units > 0n ? (from.cost * e.turbos) / from.units : 0n;
+          state.set(e.fromId, { cost: from.cost - moved, units: from.units - e.turbos });
+        }
+        if (e.to === owner) {
+          const to = get(e.toId);
+          const cost = moved + e.usdgIn > e.usdgOut ? moved + e.usdgIn - e.usdgOut : 0n;
+          state.set(e.toId, { cost: to.cost + cost, units: to.units + e.turbos });
+        }
+        continue;
+      }
+      const s = get(e.seriesId);
       if (e.side === "buy") {
         s.cost += e.usdg;
         s.units += e.turbos;
@@ -152,6 +200,20 @@ export class EventStore {
           actor: m.to === user ? ("you" as const) : ("trader" as const),
           kind: "bought" as const,
         })),
+      ...this.rolls.map((r) => ({
+        block: r.block,
+        logIndex: r.logIndex,
+        tx: r.tx,
+        key: `o${r.tx}${r.logIndex}`,
+        time: time(r.block),
+        actor: r.holder === guard ? ("agent" as const) : r.holder === user ? ("you" as const) : ("trader" as const),
+        kind: "rolled" as const,
+        seriesId: r.fromId,
+        toSeriesId: r.toId,
+        paid: r.usdgIn > 0n,
+        turbos: r.turbos,
+        usdg: r.usdgIn > 0n ? r.usdgIn : r.usdgOut,
+      })),
       ...this.redeems
         .filter((r) => r.from !== guard)
         .map((r) => ({

@@ -9,8 +9,8 @@ import {UniswapV4Adapter, IPoolManager, PoolKey} from "../../src/swap/UniswapV4A
 import {LPVault, ILendingEngine} from "../../src/core/LPVault.sol";
 import {TurboEngine, ILendingVault} from "../../src/core/TurboEngine.sol";
 
-/// @notice Runs against a fork of Robinhood Chain mainnet: real SPY token, real USDG, the real Uniswap v4
-///         SPY/USDG pool and the real Chainlink RHSPY/USD feed.
+/// @notice Runs against a fork of Robinhood Chain mainnet: real SPY token, real USDG, the three real Uniswap v4
+///         SPY/USDG pools the adapter routes across and the real Chainlink RHSPY/USD feed.
 ///         Skipped unless RH_RPC_URL is set, e.g. RH_RPC_URL=https://rpc.mainnet.chain.robinhood.com
 contract RobinhoodForkTest is Test {
     bool internal forked;
@@ -71,13 +71,62 @@ contract RobinhoodForkTest is Test {
         uint256 got = dex.sellExactIn(RH.SPY, RH.USDG, 1e18, 0, address(this));
         emit log_named_decimal_uint("got for 1 SPY", got, 6);
         assertLt(got, paid);
-        assertGt(got, paid * 99 / 100, "round trip under 1%");
+        assertGt(got, paid * 9_990 / 10_000, "routed round trip under 0.1%");
 
         vm.expectPartialRevert(UniswapV4Adapter.TooMuchIn.selector);
         dex.buyExactOut(RH.USDG, RH.SPY, 1e18, 100e6, address(this));
 
         vm.expectRevert(UniswapV4Adapter.NotPoolManager.selector);
         dex.unlockCallback("");
+    }
+
+    function test_Fork_RouterQuoteMatchesExecution() public onlyFork {
+        UniswapV4Adapter dex = _dex();
+        deal(RH.USDG, address(this), 100_000e6);
+        IERC20(RH.USDG).approve(address(dex), type(uint256).max);
+        IERC20(RH.SPY).approve(address(dex), type(uint256).max);
+
+        (uint256 quotedIn, uint256 quotedOut) = dex.quote(RH.USDG, RH.SPY, false, 12e18);
+        assertEq(quotedOut, 12e18);
+        uint256 paid = dex.buyExactOut(RH.USDG, RH.SPY, 12e18, quotedIn, address(this));
+        assertEq(paid, quotedIn, "exact-out quote is exact");
+
+        (uint256 sellIn, uint256 sellOut) = dex.quote(RH.SPY, RH.USDG, true, 12e18);
+        assertEq(sellIn, 12e18);
+        uint256 got = dex.sellExactIn(RH.SPY, RH.USDG, 12e18, sellOut, address(this));
+        assertEq(got, sellOut, "exact-in quote is exact");
+    }
+
+    function test_Fork_RouteAcceptsOnlyHooklessStaticFeePools() public onlyFork {
+        UniswapV4Adapter dex = new UniswapV4Adapter(IPoolManager(RH.POOL_MANAGER), address(this));
+        PoolKey[] memory pools = RH.spyUsdgPools();
+
+        pools[1].hooks = address(0xA0E8);
+        vm.expectRevert(UniswapV4Adapter.InvalidPool.selector);
+        dex.setRoute(pools, 1e18, 500e6, 8);
+
+        pools = RH.spyUsdgPools();
+        pools[2].fee = 0x800000; // dynamic-fee flag
+        vm.expectRevert(UniswapV4Adapter.InvalidPool.selector);
+        dex.setRoute(pools, 1e18, 500e6, 8);
+
+        pools = RH.spyUsdgPools();
+        pools[2] = pools[0];
+        vm.expectRevert(UniswapV4Adapter.InvalidRoute.selector);
+        dex.setRoute(pools, 1e18, 500e6, 8); // duplicate pool
+
+        pools = RH.spyUsdgPools();
+        vm.expectRevert(UniswapV4Adapter.InvalidRoute.selector);
+        dex.setRoute(pools, 1e18, 500e6, 17); // too many chunks
+
+        vm.prank(makeAddr("stranger"));
+        vm.expectRevert();
+        dex.setRoute(pools, 1e18, 500e6, 8);
+
+        dex.setRoute(pools, 1e18, 500e6, 8);
+        UniswapV4Adapter.Route memory route = dex.routeFor(RH.USDG, RH.SPY);
+        assertEq(route.pools.length, 3);
+        assertEq(route.maxChunks, 8);
     }
 
     // ---------------------------------------------------------------- engine
@@ -89,6 +138,7 @@ contract RobinhoodForkTest is Test {
             new TurboEngine(IERC20(RH.USDG), ILendingVault(address(vault)), feed, _dex(), address(this));
         vault.setEngine(ILendingEngine(address(engine)));
         engine.setMarketHours(0, 0, true); // the fork may run while the US market is closed
+        // Cost and bands leave room for the weekend gap between the pools and Friday's oracle close.
         engine.setMarket(RH.SPY, 7 days, 100, 150, 400, 1_000e18);
         (uint256 spot,) = feed.getPrice(RH.SPY);
         uint256 f = spot * 9 / 10; // 10x
@@ -138,6 +188,35 @@ contract RobinhoodForkTest is Test {
         assertEq(turbo.totalSupply(), 0);
     }
 
+    function test_Fork_RollChangesLeverageWithoutTouchingThePools() public onlyFork {
+        ChainlinkPriceFeed feed = _feed();
+        LPVault vault = new LPVault(IERC20(RH.USDG), address(this), type(uint256).max, 9_000);
+        TurboEngine engine =
+            new TurboEngine(IERC20(RH.USDG), ILendingVault(address(vault)), feed, _dex(), address(this));
+        vault.setEngine(ILendingEngine(address(engine)));
+        engine.setMarketHours(0, 0, true);
+        engine.setMarket(RH.SPY, 7 days, 100, 150, 400, 1_000e18);
+        (uint256 spot,) = feed.getPrice(RH.SPY);
+        uint256 tenX = engine.createSeries(RH.SPY, spot * 9 / 10, spot * 9 / 10 * 105 / 100, 0.07e18);
+        uint256 fiveX = engine.createSeries(RH.SPY, spot * 4 / 5, spot * 4 / 5 * 105 / 100, 0.07e18);
+
+        deal(RH.USDG, address(this), 300_000e6);
+        IERC20(RH.USDG).approve(address(vault), type(uint256).max);
+        vault.deposit(200_000e6, address(this));
+        IERC20(RH.USDG).approve(address(engine), type(uint256).max);
+        uint256 turbos = engine.mint(tenX, 1_000e6, 0, address(this));
+
+        uint256 poolBalance = IERC20(RH.SPY).balanceOf(RH.POOL_MANAGER);
+        (, uint256 cost, uint256 fee,) = engine.quoteRoll(tenX, fiveX, turbos);
+        (, uint256 usdgIn) = engine.roll(tenX, fiveX, turbos, cost, 0, address(this));
+        emit log_named_decimal_uint("USDG to move 10x -> 5x", usdgIn, 6);
+        emit log_named_decimal_uint("of which fee", fee, 6);
+        assertEq(usdgIn, cost);
+        assertEq(IERC20(RH.SPY).balanceOf(RH.POOL_MANAGER), poolBalance, "no SPY moved through the pools");
+        assertEq(IERC20(RH.SPY).balanceOf(address(engine)), turbos);
+        assertEq(engine.totalDebt(), engine.debtOf(fiveX));
+    }
+
     // --------------------------------------------------------------- helpers
 
     function _feed() internal returns (ChainlinkPriceFeed feed) {
@@ -145,16 +224,14 @@ contract RobinhoodForkTest is Test {
         feed.setFeed(RH.SPY, AggregatorV3Interface(RH.RHSPY_USD_FEED), 100e18, 5_000e18, true);
     }
 
+    /// @dev The production route: all three hookless SPY/USDG pools.
     function _dex() internal returns (UniswapV4Adapter dex) {
         dex = new UniswapV4Adapter(IPoolManager(RH.POOL_MANAGER), address(this));
-        dex.setPool(
-            PoolKey({
-                currency0: RH.SPY,
-                currency1: RH.USDG,
-                fee: RH.SPY_USDG_FEE,
-                tickSpacing: RH.SPY_USDG_TICK_SPACING,
-                hooks: address(0)
-            })
+        dex.setRoute(
+            RH.spyUsdgPools(),
+            RH.SPY_ROUTE_MIN_CHUNK_SPY,
+            RH.SPY_ROUTE_MIN_CHUNK_USDG,
+            RH.SPY_ROUTE_MAX_CHUNKS
         );
     }
 

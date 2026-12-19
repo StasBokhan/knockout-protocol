@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Chain, PublicClient } from "viem";
-import { buyTurbo, depositToVault, sellTurbo, withdrawFromVault } from "./actions";
+import { buyTurbo, depositToVault, rollTurbo, sellTurbo, withdrawFromVault } from "./actions";
 import {
   browserWallet,
   demoWallet,
@@ -16,6 +16,7 @@ import { AgentsPage, ActivityFeed } from "./components/AgentsPage";
 import { EarnPage } from "./components/EarnPage";
 import { Holdings } from "./components/Holdings";
 import { Ladder } from "./components/Ladder";
+import { RollPanel, type RollQuote } from "./components/RollPanel";
 import { SeriesTable } from "./components/SeriesTable";
 import { TradePanel } from "./components/TradePanel";
 import { explain } from "./errors";
@@ -73,6 +74,7 @@ function Desk({ d, chain, pc }: Boot) {
   const [state, setState] = useState<ProtocolState | null>(null);
   const [readError, setReadError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [rollingId, setRollingId] = useState<number | null>(null); // series of the position being moved
   const [busy, setBusy] = useState(false);
   const [noticeOpen, setNoticeOpen] = useState(true);
   const [refreshKey, setRefreshKey] = useState(0);
@@ -152,6 +154,16 @@ function Desk({ d, chain, pc }: Boot) {
         : `Sold ${turbos(h.turbos)} ${h.series.symbol} for ${usdg(r.received)} USDG.`;
     });
 
+  const onRoll = (fromId: number, toId: number, turbosIn: bigint, quote: RollQuote) =>
+    run(async () => {
+      if (!wallet) throw new Error("Connect a wallet first.");
+      const r = await rollTurbo(pc, wallet, d, fromId, toId, turbosIn, quote, 50, (t) => push(t));
+      setRollingId(null);
+      const sym = (id: number) => state?.series.find((s) => s.id === id)?.symbol ?? `series ${id}`;
+      const moved = `Moved ${turbos(turbosIn)} ${sym(fromId)} into ${sym(toId)}`;
+      return r.usdgIn > 0n ? `${moved} for ${usdg(r.usdgIn)} USDG.` : `${moved} and received ${usdg(r.usdgOut)} USDG.`;
+    });
+
   const onDeposit = (amount: bigint) =>
     run(async () => {
       if (!wallet) throw new Error("Connect a wallet first.");
@@ -177,6 +189,7 @@ function Desk({ d, chain, pc }: Boot) {
   };
 
   const selected = state?.series.find((s) => s.id === selectedId) ?? null;
+  const rolling = state?.user?.holdings.find((h) => h.series.id === rollingId && !h.series.knockedOut) ?? null;
   const activity = state ? store.activity(wallet?.address ?? null) : [];
   const costs = wallet ? store.costBasis(wallet.address) : undefined;
 
@@ -252,6 +265,7 @@ function Desk({ d, chain, pc }: Boot) {
                 costs={costs}
                 empty={wallet ? "You hold no turbos yet." : "Connect a wallet to see your positions."}
                 onSell={wallet ? onSell : undefined}
+                onRoll={wallet ? (h) => setRollingId(h.series.id) : undefined}
                 busy={busy}
               />
               <section className="recent" aria-label="Recent activity">
@@ -260,17 +274,33 @@ function Desk({ d, chain, pc }: Boot) {
               </section>
             </div>
             <div className="panel-col">
-              <TradePanel
-                pc={pc}
-                d={d}
-                wallet={wallet}
-                series={selected && !selected.settled ? selected : null}
-                market={state.market}
-                balance={state.user?.usdg ?? null}
-                blockNumber={state.blockNumber}
-                busy={busy}
-                onBuy={onBuy}
-              />
+              {rolling ? (
+                <RollPanel
+                  key={rolling.series.id}
+                  pc={pc}
+                  d={d}
+                  wallet={wallet}
+                  holding={rolling}
+                  series={state.series}
+                  balance={state.user?.usdg ?? null}
+                  blockNumber={state.blockNumber}
+                  busy={busy}
+                  onRoll={onRoll}
+                  onCancel={() => setRollingId(null)}
+                />
+              ) : (
+                <TradePanel
+                  pc={pc}
+                  d={d}
+                  wallet={wallet}
+                  series={selected && !selected.settled ? selected : null}
+                  market={state.market}
+                  balance={state.user?.usdg ?? null}
+                  blockNumber={state.blockNumber}
+                  busy={busy}
+                  onBuy={onBuy}
+                />
+              )}
             </div>
           </div>
         </main>

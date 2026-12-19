@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# FORK DEMO: moves SPY on the local fork started by scripts/fork-demo.sh. The demo oracle and the real Uniswap v4
-# pool move to the same price, then a keeper pass knocks out every series whose barrier was touched and lists
-# fresh series at the new price where a leverage level (3x, 5x, 10x, 15x) went missing.
+# FORK DEMO: moves SPY on the local fork started by scripts/fork-demo.sh. The demo oracle and the three real
+# Uniswap v4 SPY/USDG pools move to the same price, then a keeper pass knocks out every series whose barrier was
+# touched and lists fresh series at the new price where a leverage level (3x, 5x, 10x, 15x) went missing.
 #
 #   scripts/market.sh up 3       SPY +3%
 #   scripts/market.sh down 6     SPY -6%
@@ -23,10 +23,11 @@ SPY=$(node -p "require('$DEPLOYMENT').spy")
 
 usd() { cast to-unit "$(echo "$1" | awk '{print $1}')" ether | awk '{printf "%.2f", $1}'; }
 show() {
-  local oracle pool
+  local oracle pools list=""
   oracle=$(cast call "$MARKET" "getPrice(address)(uint256,uint256)" "$SPY" --rpc-url "$RPC" | head -1)
-  pool=$(cast call "$MARKET" "poolPrice()(uint256)" --rpc-url "$RPC")
-  echo "SPY oracle \$$(usd "$oracle") | Uniswap pool \$$(usd "$pool")"
+  pools=$(cast call "$MARKET" "poolPrices()(uint256[])" --rpc-url "$RPC" | grep -oE '[0-9]{12,}')
+  for p in $pools; do list="$list \$$(usd "$p")"; done
+  echo "SPY oracle \$$(usd "$oracle") | Uniswap pools (0.35%, 0.0625%, 0.0125%):$list"
 }
 # Options go first: arguments after "--" (needed for negative moves) are all positional.
 send() { cast send --private-key "$OWNER_PK" --rpc-url "$RPC" "$MARKET" "$@" >/dev/null; }

@@ -12,6 +12,10 @@ function describe(a: Activity, symbolOf: (id: number) => string): string {
     return `${who} bought ${turbos(a.turbos ?? 0n)} ${sym} for ${usdg(a.usdg ?? 0n)} USDG${at}`;
   }
   if (a.kind === "collected") return `${who} collected ${usdg(a.usdg ?? 0n)} USDG from knocked-out ${sym}`;
+  if (a.kind === "rolled") {
+    const into = symbolOf(a.toSeriesId ?? a.seriesId);
+    return `${who} moved ${turbos(a.turbos ?? 0n)} ${sym} into ${into} and ${a.paid ? "paid" : "received"} ${usdg(a.usdg ?? 0n)} USDG`;
+  }
   return `${who} sold ${turbos(a.turbos ?? 0n)} ${sym} for ${usdg(a.usdg ?? 0n)} USDG`;
 }
 

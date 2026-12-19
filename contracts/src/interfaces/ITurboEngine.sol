@@ -34,6 +34,16 @@ interface ITurboEngine {
         uint256 indexed seriesId, address indexed from, address indexed to, uint256 turbosIn, uint256 usdgOut
     );
     event KnockedOut(uint256 indexed seriesId, uint256 price, uint256 residualPerTurbo);
+    /// @dev Exactly one of `usdgOut` (paid to `to`) and `usdgIn` (paid by `holder`) is non-zero, or both are 0.
+    event Rolled(
+        uint256 indexed fromId,
+        uint256 indexed toId,
+        address indexed holder,
+        address to,
+        uint256 turbos,
+        uint256 usdgOut,
+        uint256 usdgIn
+    );
 
     function usdg() external view returns (address);
 
@@ -75,4 +85,30 @@ interface ITurboEngine {
 
     /// @notice Anyone may trigger the knock-out once the barrier has been touched.
     function knockOut(uint256 seriesId) external;
+
+    /// @notice Moves `turbosIn` turbos from series `fromId` into series `toId` on the same underlying: the position
+    ///         keeps its size in the underlying and only its leverage changes. Burns from msg.sender, mints the same
+    ///         number of target turbos to `to`. Moving to a higher financing level (more leverage) pays the holder
+    ///         the difference; moving to a lower one (less leverage) takes it from msg.sender. No DEX trade.
+    /// @param maxUsdgIn Most USDG msg.sender agrees to pay if the roll costs money.
+    /// @param minUsdgOut Least USDG `to` must receive if the roll pays out (0 to accept paying).
+    /// @return usdgOut USDG paid to `to`.
+    /// @return usdgIn USDG taken from msg.sender.
+    function roll(
+        uint256 fromId,
+        uint256 toId,
+        uint256 turbosIn,
+        uint256 maxUsdgIn,
+        uint256 minUsdgOut,
+        address to
+    ) external returns (uint256 usdgOut, uint256 usdgIn);
+
+    /// @return usdgOut USDG a roll would pay out right now.
+    /// @return usdgIn USDG a roll would cost right now.
+    /// @return fee USDG fee included in either.
+    /// @return reason Why the roll is not possible right now, or "" if it is.
+    function quoteRoll(uint256 fromId, uint256 toId, uint256 turbosIn)
+        external
+        view
+        returns (uint256 usdgOut, uint256 usdgIn, uint256 fee, string memory reason);
 }

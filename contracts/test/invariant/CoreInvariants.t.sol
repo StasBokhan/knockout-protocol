@@ -26,8 +26,10 @@ contract CoreHandler is Test {
     uint256 public lastSharePrice;
     bool public sharePriceDropped;
     bool public redeemFailed;
+    bool public rollFailed;
     uint256 public mints;
     uint256 public redeems;
+    uint256 public rolls;
     uint256 public knockOuts;
 
     uint256[3] internal _leverage = [uint256(3), 5, 10];
@@ -81,14 +83,7 @@ contract CoreHandler is Test {
 
     function redeem(uint256 actorSeed, uint256 seriesSeed, uint256 pct) external {
         address a = _actors[actorSeed % _actors.length];
-        // pick the first series at or after the seed that this trader holds
-        uint256 n = engine.seriesCount();
-        uint256 id;
-        uint256 bal;
-        for (uint256 k; k < n && bal == 0; k++) {
-            id = (seriesSeed % n + k) % n;
-            bal = IERC20(engine.getSeries(id).turbo).balanceOf(a);
-        }
+        (uint256 id, uint256 bal) = _held(a, seriesSeed);
         if (bal == 0) return;
         uint256 amount = bal * bound(pct, 1, 100) / 100;
         if (amount == 0) amount = bal;
@@ -97,6 +92,25 @@ contract CoreHandler is Test {
             redeems++;
         } catch {
             redeemFailed = true; // market open, price fresh, DEX in band: a redeem must always work
+        }
+        _checkpoint();
+    }
+
+    /// @notice Moves part of a position into one of the offered series, whichever way the leverage goes.
+    function roll(uint256 actorSeed, uint256 seriesSeed, uint256 slotSeed, uint256 pct) external {
+        address a = _actors[actorSeed % _actors.length];
+        (uint256 fromId, uint256 bal) = _held(a, seriesSeed);
+        uint256 toId = slots[slotSeed % slots.length];
+        if (bal == 0 || fromId == toId) return;
+        uint256 amount = bal * bound(pct, 1, 100) / 100;
+        if (amount == 0) amount = bal;
+        (,,, string memory reason) = engine.quoteRoll(fromId, toId, amount);
+        if (bytes(reason).length != 0) return;
+        vm.prank(a);
+        try engine.roll(fromId, toId, amount, type(uint256).max, 0, a) {
+            rolls++;
+        } catch {
+            rollFailed = true; // a roll the engine quoted must go through
         }
         _checkpoint();
     }
@@ -142,6 +156,15 @@ contract CoreHandler is Test {
         return _actors;
     }
 
+    /// @dev The first series at or after the seed that `a` holds.
+    function _held(address a, uint256 seriesSeed) internal view returns (uint256 id, uint256 bal) {
+        uint256 n = engine.seriesCount();
+        for (uint256 k; k < n && bal == 0; k++) {
+            id = (seriesSeed % n + k) % n;
+            bal = IERC20(engine.getSeries(id).turbo).balanceOf(a);
+        }
+    }
+
     function _keeper() internal {
         for (uint256 i; i < slots.length; i++) {
             uint256 id = slots[i];
@@ -177,13 +200,14 @@ contract CoreInvariantsTest is Test {
         h = new CoreHandler();
         engine = h.engine();
         targetContract(address(h));
-        bytes4[] memory selectors = new bytes4[](6);
+        bytes4[] memory selectors = new bytes4[](7);
         selectors[0] = CoreHandler.mint.selector;
         selectors[1] = CoreHandler.redeem.selector;
         selectors[2] = CoreHandler.movePrice.selector;
         selectors[3] = CoreHandler.warp.selector;
         selectors[4] = CoreHandler.lpDeposit.selector;
         selectors[5] = CoreHandler.lpWithdraw.selector;
+        selectors[6] = CoreHandler.roll.selector;
         targetSelector(FuzzSelector({addr: address(h), selectors: selectors}));
     }
 
@@ -238,8 +262,13 @@ contract CoreInvariantsTest is Test {
         assertFalse(h.redeemFailed());
     }
 
+    function invariant_QuotedRollsAlwaysSucceed() public view {
+        assertFalse(h.rollFailed());
+    }
+
     function afterInvariant() external view {
         // Shows that a campaign exercised the interesting paths, not just no-ops.
         console2.log("mints %s redeems %s knock-outs %s", h.mints(), h.redeems(), h.knockOuts());
+        console2.log("rolls %s", h.rolls());
     }
 }

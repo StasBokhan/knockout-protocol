@@ -7,6 +7,7 @@ export function Holdings({
   costs,
   empty,
   onSell,
+  onRoll,
   busy,
 }: {
   title: string;
@@ -14,6 +15,7 @@ export function Holdings({
   costs?: Map<number, bigint>;
   empty: string;
   onSell?: (h: Holding) => void;
+  onRoll?: (h: Holding) => void;
   busy?: boolean;
 }) {
   if (holdings.length === 0) {
@@ -58,6 +60,11 @@ export function Holdings({
                 <td className="num">{h.series.knockedOut ? <span className="status out">Knocked out</span> : pct(h.series.distancePct)}</td>
                 {onSell && (
                   <td className="action">
+                    {onRoll && !h.series.knockedOut && (
+                      <button type="button" className="quiet" disabled={busy} onClick={() => onRoll(h)}>
+                        Change leverage
+                      </button>
+                    )}
                     <button type="button" disabled={busy} onClick={() => onSell(h)}>
                       {h.series.knockedOut ? "Collect residual" : "Sell"}
                     </button>

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # FORK DEMO: runs the real protocol on a local fork of Robinhood Chain mainnet, with the real SPY token, USDG,
-# the Uniswap v4 SPY/USDG pool and the Chainlink RHSPY/USD feed. Nothing is sent to the real chain: the fork
+# the three Uniswap v4 SPY/USDG pools and the Chainlink RHSPY/USD feed. Nothing is sent to the real chain: the fork
 # lives in a local Anvil node and is gone when this script stops.
 #
 #   scripts/fork-demo.sh              start the fork, deploy, print how to connect Claude, keep running
@@ -65,7 +65,7 @@ PRICE=$(cast to-unit "$(cast call "$MARKET" "getPrice(address)(uint256,uint256)"
 cat <<EOF
 
 Ready. SPY oracle price: \$${PRICE}. Series: SPY 3x, 5x, 10x, 15x.
-The agent's guard holds 1,000 USDG: max 250 USDG per trade, 500 per day, leverage up to 10x.
+The agent's guard holds 1,000 USDG: max 250 USDG per trade, 600 per day, leverage up to 10x.
 
 Connect Claude Code:
   claude mcp add knockout-fork \\
@@ -77,7 +77,7 @@ Connect Claude Code:
 Open the dApp (the demo trader holds 10,000 USDG):
   cd app && npm run dev        then http://127.0.0.1:5173
 
-Move the market from another terminal (oracle and Uniswap pool move together, then a keeper pass runs):
+Move the market from another terminal (oracle and Uniswap pools move together, then a keeper pass runs):
   scripts/market.sh up 3      scripts/market.sh down 6      scripts/market.sh reset      scripts/market.sh price
 
 The recording script is in demo/DEMO.md.

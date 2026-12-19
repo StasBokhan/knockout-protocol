@@ -507,6 +507,18 @@ td.action button:hover:not(:disabled) {
   color: var(--paper);
 }
 
+td.action button.quiet {
+  border-color: transparent;
+  color: var(--price);
+  margin-right: 4px;
+}
+
+td.action button.quiet:hover:not(:disabled) {
+  background: none;
+  color: var(--price-deep);
+  text-decoration: underline;
+}
+
 /* -------------------------------------------------------------- trade panel */
 
 .trade-panel h2 {
@@ -663,6 +675,64 @@ dl {
   margin: 12px 0 0;
   font-size: 13px;
   color: var(--ink-3);
+}
+
+/* ------------------------------------------------------------ roll panel */
+
+.roll-targets {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--rule);
+}
+
+.roll-targets label {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding: 9px 4px;
+  border-bottom: 1px solid var(--rule);
+  cursor: pointer;
+}
+
+.roll-targets input {
+  accent-color: var(--price);
+  margin: 0;
+  align-self: center;
+}
+
+.roll-targets .target-lev {
+  min-width: 52px;
+  font-weight: 700;
+  font-stretch: 112%;
+}
+
+.roll-targets .target-room {
+  color: var(--ink-2);
+}
+
+.roll-targets label.on .target-room {
+  color: var(--barrier);
+}
+
+.roll-targets label:focus-within {
+  outline: 2px solid var(--price);
+  outline-offset: -2px;
+}
+
+.text-button {
+  display: block;
+  margin: 10px auto 0;
+  background: none;
+  border: 0;
+  color: var(--ink-2);
+  font-size: 14px;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.text-button:hover {
+  color: var(--ink);
 }
 
 /* ------------------------------------------------------------------- feeds */

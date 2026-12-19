@@ -77,4 +77,44 @@ contract AgentGuardEngineTest is CoreBase {
         assertGt(usdg.balanceOf(address(guard)), 950e6, "loss never exceeds the premium");
         assertEq(guard.costBasis(SPY_3X), 0);
     }
+
+    function test_Roll_MovesTheBackingWithoutTradingAndKeepsTheBooks() public {
+        guard.setAgent(
+            agent,
+            AgentGuard.Policy({
+                expiresAt: uint64(block.timestamp + 30 days),
+                maxLeverageBps: 100_000,
+                canClose: true,
+                maxPerTrade: 50e6,
+                dailyLimit: 100e6
+            })
+        );
+        vm.prank(agent);
+        uint256 turbos = guard.openTurbo(SPY_3X, 50e6, 0);
+        uint256 paid = 1_000e6 - usdg.balanceOf(address(guard));
+        uint256 stock = spy.balanceOf(address(engine));
+        (uint256 quoted,,, string memory reason) = engine.quoteRoll(SPY_3X, SPY_10X, turbos);
+        assertEq(reason, "");
+        (bool ok,) = guard.checkRoll(agent, SPY_3X, SPY_10X, turbos, 0);
+        assertTrue(ok);
+
+        vm.expectCall(address(dex), abi.encodeWithSelector(dex.buyExactOut.selector), 0);
+        vm.expectCall(address(dex), abi.encodeWithSelector(dex.sellExactIn.selector), 0);
+        vm.prank(agent);
+        (uint256 usdgOut,) = guard.rollTurbo(SPY_3X, SPY_10X, turbos, 0, quoted);
+
+        assertEq(usdgOut, quoted);
+        assertEq(spy.balanceOf(address(engine)), stock, "no stock was traded");
+        assertEq(_turbo(SPY_10X).balanceOf(address(guard)), turbos);
+        assertEq(guard.costBasis(SPY_10X), paid - usdgOut);
+        assertEq(engine.totalDebt(), engine.debtOf(SPY_10X));
+
+        // Rolling back costs money, which counts against the agent's limits.
+        (, uint256 cost,,) = engine.quoteRoll(SPY_10X, SPY_3X, turbos);
+        vm.prank(agent);
+        (, uint256 usdgIn) = guard.rollTurbo(SPY_10X, SPY_3X, turbos, cost, 0);
+        assertEq(usdgIn, cost);
+        assertEq(guard.spentToday(agent), paid + cost);
+        assertEq(spy.balanceOf(address(engine)), stock, "still no stock traded");
+    }
 }
