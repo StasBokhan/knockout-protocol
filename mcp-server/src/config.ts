@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { z } from "zod";
 
 const address = z.string().regex(/^0x[0-9a-fA-F]{40}$/, "must be a 0x-prefixed 20-byte address");
@@ -30,11 +31,17 @@ const PUBLIC_RPC: Record<number, string> = {
  *   AGENT_PRIVATE_KEY  the agent's session key (omit for read-only mode)
  *   AGENT_ADDRESS      agent address for read-only mode
  *   DEPLOYMENT_FILE    optional JSON with { engine, guard, chainId } (e.g. contracts/deployments/local.json)
+ *   KNOCKOUT_NETWORK   "testnet" to use the public Robinhood Chain testnet deployment in this repository
  */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   let fromFile: { engine?: string; guard?: string; chainId?: number } = {};
-  if (env.DEPLOYMENT_FILE) {
-    fromFile = JSON.parse(readFileSync(env.DEPLOYMENT_FILE, "utf8"));
+  const deploymentFile =
+    env.DEPLOYMENT_FILE ??
+    (env.KNOCKOUT_NETWORK === "testnet"
+      ? fileURLToPath(new URL("../../contracts/deployments/testnet.json", import.meta.url))
+      : undefined);
+  if (deploymentFile) {
+    fromFile = JSON.parse(readFileSync(deploymentFile, "utf8"));
   }
   const chainId = Number(env.CHAIN_ID ?? fromFile.chainId ?? 31337);
   const result = schema.safeParse({

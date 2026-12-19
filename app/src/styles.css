@@ -696,6 +696,137 @@ dl {
   color: var(--ink-3);
 }
 
+/* --------------------------------------------------------- testnet start */
+
+.connect {
+  background: var(--price);
+  border: 0;
+  border-radius: 2px;
+  padding: 7px 14px;
+  color: #fff;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.connect:hover {
+  background: var(--price-deep);
+}
+
+.text-button.inline {
+  display: inline;
+  margin: 0;
+  font-size: 13px;
+}
+
+.testnet-start {
+  margin-bottom: 28px;
+  padding-bottom: 24px;
+  border-bottom: 2px solid var(--ink);
+}
+
+.testnet-start h2 {
+  font-size: 22px;
+}
+
+.testnet-start ol {
+  list-style: none;
+  counter-reset: step;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--rule);
+}
+
+.testnet-start li {
+  counter-increment: step;
+  position: relative;
+  display: grid;
+  gap: 6px;
+  padding: 12px 0 12px 40px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.testnet-start li::before {
+  content: counter(step);
+  position: absolute;
+  left: 0;
+  top: 11px;
+  width: 26px;
+  height: 26px;
+  border: 1.5px solid var(--rule);
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink-3);
+}
+
+.testnet-start li.current::before {
+  border-color: var(--price);
+  color: var(--price);
+}
+
+.testnet-start li.done::before {
+  content: "✓";
+  border-color: var(--gain);
+  background: var(--gain);
+  color: #fff;
+}
+
+.testnet-start li.todo .step-title,
+.testnet-start li.done .step-title {
+  color: var(--ink-2);
+}
+
+.step-title {
+  font-weight: 700;
+}
+
+.step-note {
+  font-size: 14px;
+  color: var(--ink-2);
+}
+
+.step-address {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.step-address code {
+  overflow-wrap: anywhere;
+  font-size: 12.5px;
+  color: var(--ink);
+}
+
+.step-action {
+  justify-self: start;
+  margin-top: 2px;
+  background: none;
+  border: 1px solid var(--ink);
+  border-radius: 2px;
+  padding: 6px 14px;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.testnet-start li.current .step-action {
+  background: var(--price);
+  border-color: var(--price);
+  color: #fff;
+}
+
+.step-action:disabled {
+  border-color: var(--rule);
+  color: var(--ink-3);
+  cursor: default;
+}
+
 /* ------------------------------------------------------------ roll panel */
 
 .roll-targets {

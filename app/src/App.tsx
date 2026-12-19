@@ -9,7 +9,6 @@ import {
   makeChain,
   makePublicClient,
   networkName,
-  TESTNET_FAUCET,
   type Deployment,
   type Wallet,
 } from "./chain";
@@ -18,6 +17,7 @@ import { EarnPage } from "./components/EarnPage";
 import { Holdings } from "./components/Holdings";
 import { Ladder } from "./components/Ladder";
 import { RollPanel, type RollQuote } from "./components/RollPanel";
+import { TestnetStart } from "./components/TestnetStart";
 import { SeriesTable } from "./components/SeriesTable";
 import { TradePanel } from "./components/TradePanel";
 import { explain } from "./errors";
@@ -214,26 +214,33 @@ function Desk({ d, chain, pc }: Boot) {
         </nav>
         <span className="network">{networkName(d)}</span>
         <div className="account">
-          <select aria-label="Account" value={wallet?.kind ?? "none"} onChange={(e) => chooseWallet(e.target.value)}>
-            {isLocalNode && <option value="demo">Demo trader</option>}
-            <option value="browser">Browser wallet</option>
-            <option value="none">Not connected</option>
-          </select>
+          {isLocalNode ? (
+            <select aria-label="Account" value={wallet?.kind ?? "none"} onChange={(e) => chooseWallet(e.target.value)}>
+              <option value="demo">Demo trader</option>
+              <option value="browser">Browser wallet</option>
+              <option value="none">Not connected</option>
+            </select>
+          ) : (
+            !wallet && (
+              <button type="button" className="connect" onClick={() => chooseWallet("browser")}>
+                Connect wallet
+              </button>
+            )
+          )}
           {wallet && state?.user && (
             <span className="account-balance">
               <span className="addr">{shortAddress(wallet.address)}</span> {usdg(state.user.usdg)} USDG
             </span>
           )}
-          {d.testnet && wallet && state?.user && (
-            state.user.eth === 0n ? (
-              <a className="faucet" href={TESTNET_FAUCET} target="_blank" rel="noreferrer">
-                Get testnet ETH for gas
-              </a>
-            ) : (
-              <button type="button" className="faucet" disabled={busy} onClick={onFaucet}>
-                Get 10,000 test USDG
-              </button>
-            )
+          {d.testnet && wallet && state?.user && state.user.eth > 0n && state.user.usdg > 0n && (
+            <button type="button" className="faucet" disabled={busy} onClick={onFaucet}>
+              Get 10,000 test USDG
+            </button>
+          )}
+          {wallet && !isLocalNode && (
+            <button type="button" className="text-button inline" onClick={() => chooseWallet("none")}>
+              Disconnect
+            </button>
           )}
         </div>
       </header>
@@ -304,6 +311,15 @@ function Desk({ d, chain, pc }: Boot) {
               </section>
             </div>
             <div className="panel-col">
+              {d.testnet && (
+                <TestnetStart
+                  wallet={wallet}
+                  user={state.user}
+                  busy={busy}
+                  onConnect={() => chooseWallet("browser")}
+                  onFaucet={onFaucet}
+                />
+              )}
               {rolling ? (
                 <RollPanel
                   key={rolling.series.id}
