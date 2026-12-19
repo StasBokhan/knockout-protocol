@@ -204,11 +204,11 @@ export class TurboService {
       expiresAt: p.authorized ? new Date(Number(p.expiresAt) * 1000).toISOString() : null,
       maxPerTradeUsdg: num(p.maxPerTrade, decimals),
       dailyLimitUsdg: num(p.dailyLimit, decimals),
-      spentTodayUsdg: num(spent, decimals),
-      remainingTodayUsdg: num(remaining, decimals),
+      spentTodayUsdg: round(num(spent, decimals)),
+      remainingTodayUsdg: round(num(remaining, decimals)),
       maxLeverage: p.maxLeverageBps / 10_000,
       canClose: p.canClose,
-      guardUsdgBalance: num(balance, decimals),
+      guardUsdgBalance: round(num(balance, decimals)),
       allowedUnderlyings,
       note: "These limits are enforced by the AgentGuard contract and cannot be changed by the agent. A turbo can lose at most its price, so the most that can be lost per day is the daily limit.",
     };
@@ -350,7 +350,7 @@ export class TurboService {
     const totalCost = positions.reduce((a, p) => a + p.costUsdg, 0);
     return {
       guard: this.guard,
-      usdgBalance: num(usdgBalance, decimals),
+      usdgBalance: round(num(usdgBalance, decimals)),
       openPositions: positions.length,
       totalValueUsdg: round(totalValue),
       totalPnlUsdg: round(totalValue - totalCost),
@@ -409,14 +409,14 @@ export class TurboService {
       txHash: hash,
       seriesId: id,
       turbo: series.turboSymbol,
-      usdgSpent: paid,
-      usdgRefunded: round(usdgAmount - paid, 6),
+      usdgSpent: round(paid),
+      usdgRefunded: round(usdgAmount - paid),
       turbosReceived: formatUnits(event?.args.turbosOut ?? 0n, 18),
       entryLeverage: event ? round(Number(event.args.leverageBps) / 10_000) : series.leverage,
       knockOutBarrierUsd: series.knockOutBarrierUsd,
       distanceToKnockOutPct: series.distanceToKnockOutPct,
-      maxLossUsdg: paid,
-      remainingTodayUsdg: num(remaining, decimals),
+      maxLossUsdg: round(paid),
+      remainingTodayUsdg: round(num(remaining, decimals)),
     };
   }
 
@@ -453,7 +453,7 @@ export class TurboService {
       txHash: hash,
       seriesId: id,
       turbosSold: formatUnits(turbosIn, 18),
-      usdgReceived: num(event?.args.usdgOut ?? 0n, decimals),
+      usdgReceived: round(num(event?.args.usdgOut ?? 0n, decimals)),
       wasKnockedOut: s.knockedOut,
     };
   }
