@@ -69,7 +69,7 @@ cd .. && ./scripts/e2e.sh                    # Anvil + real engine + a real MCP 
 - **Invariants** (6, 38,400 random calls each, `fail_on_revert` on): turbo supply equals stock units, the stock balance equals open interest, the engine's USDG equals insurance plus treasury plus residuals, total debt equals the sum of series debt, no bad debt with prompt knock-outs, and the vault share price never drops.
 - **Agent layer** (38): guard limits on both the reference mock engine and the real engine, including a fuzz test that daily loss never exceeds the daily limit.
 - **Fork** (4): Chainlink feed, sanity band, Uniswap v4 round trip, full turbo lifecycle on real SPY.
-- **MCP** (11 unit + 13 end-to-end).
+- **MCP** (11 unit + 13 end-to-end), plus the 12-step demo rehearsal on a mainnet fork (`scripts/fork-rehearsal.sh`).
 
 ## Agent layer
 
@@ -107,6 +107,16 @@ claude mcp add knockout \
 ```
 
 Then ask: *"What are my limits? Quote 25 USDG of the SPY 3x turbo and explain the risk."* That key is Anvil's public dev key; never use it on a real network.
+
+### Demo on a mainnet fork
+
+```bash
+scripts/fork-demo.sh          # forks Robinhood Chain mainnet locally and deploys the protocol on it
+scripts/market.sh down 6      # in another terminal: SPY -6% on the oracle and the real pool, keeper runs
+scripts/fork-rehearsal.sh     # plays the whole video storyline with a real MCP client (12 steps)
+```
+
+This runs the real contracts against real SPY, real USDG, the real Uniswap v4 SPY/USDG pool and the real Chainlink feed, inside a local Anvil fork. `ForkDemoMarket` (in `contracts/script/demo/`, never for a live network) simulates market moves. It scales the Chainlink price and trades the real pool to the same level, so the engine's price bands treat the move as a real one. The recording script for the video, with the prompts, market moves and the numbers to expect, is in [`demo/DEMO.md`](demo/DEMO.md).
 
 | Variable | Meaning |
 | --- | --- |
