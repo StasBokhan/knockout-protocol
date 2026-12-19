@@ -47,6 +47,35 @@ export function explainError(e: unknown, usdgDecimals = 6): string {
           return `Series ${String(args[0])} does not exist.`;
         case "NoPrice":
           return "The oracle has no price for this underlying.";
+        case "MarketClosed":
+          return "The stock market is closed. Stock tokens trade 24/5 (Sunday 8 pm to Friday 8 pm New York time).";
+        case "MarketIsPaused":
+          return "Trading in this underlying is paused by the protocol (holiday or incident).";
+        case "MarketNotEnabled":
+          return "This underlying is not enabled for trading.";
+        case "OraclePaused":
+          return "The issuer has paused the price feed for a corporate action. Try again after it is processed.";
+        case "StalePrice":
+          return "The oracle price is too old to trade on. Wait for the next price update.";
+        case "OpenInterestCapExceeded":
+          return "This amount would exceed the open-interest cap for the underlying. Try a smaller amount.";
+        case "ExceedsLendable":
+          return "The LP vault does not have enough free liquidity to finance this position. Try a smaller amount.";
+        case "ExecutionOutOfBand":
+          return "The DEX price is too far from the oracle price, so the trade was refused to protect you and the vault.";
+        case "TooMuchIn":
+        case "TooLittleOut":
+          return "The DEX could not fill within the allowed price band. Try a smaller amount or retry later.";
+        case "BarrierNotTouched":
+          return "The knock-out barrier has not been touched yet.";
+        case "Undercollateralized":
+          return "The stock sale would not cover the financing. The series is about to be knocked out.";
+        case "PriceOutOfBounds":
+        case "InvalidAnswer":
+          return "The oracle returned an implausible price, so trading is halted for safety.";
+        case "SequencerDown":
+        case "SequencerGracePeriod":
+          return "The chain's sequencer was recently down. Prices are not trusted until the grace period ends.";
         case "ERC20InsufficientBalance":
           return "Not enough balance for this transaction.";
       }

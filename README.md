@@ -1,73 +1,103 @@
 # Knockout Protocol
 
-**An agent layer for turbo certificates on Robinhood Chain: AI agents trade with limits that a smart contract enforces, not a prompt.**
+**Turbo certificates on Robinhood Stock Tokens: leveraged longs with a knock-out level known in advance and a maximum loss equal to what you paid. Every turbo is backed by a real stock token, LPs finance the leverage, and AI agents can trade within limits a smart contract enforces.**
 
-A turbo is a leveraged position packaged as a token. It has a knock-out barrier known in advance, no margin calls and no funding payments, and it can never be worth less than zero. So the price paid is the maximum loss. That makes it a natural instrument for AI agents, which are often bad at managing risk.
-
-This repo is part 3 of the turbo protocol, the AI layer:
+A turbo is a leveraged position packaged as an ERC-20. There are no margin calls and no funding payments, and it can never be worth less than zero. If the price touches the knock-out barrier, the position closes and the holder keeps whatever is left.
 
 | Part | What | Status |
 | --- | --- | --- |
-| `contracts/src/AgentGuard.sol` | Ring-fenced account. The owner funds it and authorizes agent keys with hard limits | done, tested |
-| `mcp-server/` | MCP server: Claude, ChatGPT, Cursor or any MCP client can quote, open and close turbos through the guard | done, tested |
-| `contracts/src/interfaces/ITurboEngine.sol` | Interface the turbo core must implement | done |
-| `contracts/src/mocks/MockTurboEngine.sol` | Reference payoff for local testing (no LP vault, no stock-token backing) | mock |
-| Turbo core: LP vault, Chainlink feeds, stock-token backing | The real engine | next |
+| `contracts/src/core/TurboEngine.sol` | Mints, redeems and knocks out turbos; buys and sells the real stock tokens | done, tested, fork-tested |
+| `contracts/src/core/LPVault.sol` | ERC-4626 USDG vault that lends the financing level and earns the financing rate | done, tested |
+| `contracts/src/oracles/ChainlinkPriceFeed.sol` | Chainlink feeds with sequencer, sanity-band and corporate-action checks | done, fork-tested |
+| `contracts/src/swap/UniswapV4Adapter.sol` | Executes on the Uniswap v4 SPY/USDG pool | done, fork-tested |
+| `contracts/src/AgentGuard.sol` | Ring-fenced account: AI agents trade with hard limits set by the owner | done, tested |
+| `mcp-server/` | MCP server so Claude, ChatGPT, Cursor or any MCP client can quote, open and close turbos through a guard | done, tested |
 
-## How the guard keeps an agent safe
+## How it works
 
-The owner sets a policy per agent key:
+Take a SPY turbo long with financing level **F = 540** and barrier **B = 567** while SPY trades at 600 (10x).
 
-| Field | Meaning |
+- **Mint.** You pay the premium `S - F` (about 60 USDG per turbo, plus DEX cost and a fee). The LP vault lends `F` (540). The engine buys **one real SPY token per turbo** on Uniswap and holds it.
+- **Redeem.** The engine sells the SPY, repays `F` to the vault and pays you the rest.
+- **Financing.** `F` and `B` rise linearly at the series' financing rate (say 7% a year). That is the interest the vault earns.
+- **Knock-out.** When the Chainlink price touches `B`, anyone can call `knockOut`. The engine sells all the series' SPY, repays the vault and keeps the residual, which holders redeem pro rata.
+
+Because the turbos are physically backed, **LPs are lenders, not the counterparty to traders**. Their loan is overcollateralized by stock tokens and closed out at the barrier, before the price can reach `F`. What LPs bear is gap risk: a price that jumps through `B` and below `F` before the knock-out executes. An insurance fund takes that loss first.
+
+## Safety mechanisms
+
+| Risk | Mechanism |
 | --- | --- |
-| `maxPerTrade` | max USDG for one open |
-| `dailyLimit` | max USDG opened per UTC day. Closing does not give the limit back |
-| `maxLeverageBps` | max effective leverage at entry (`50000` = 5x) |
-| `canClose` | whether the agent may close positions |
-| `expiresAt` | the key stops working at this time |
+| Sandwiching or a skewed pool | Every buy must fill within `maxDeviationBps` of the oracle on both sides. Sells use a matching minimum output |
+| Knock-out sale into a falling market | Wider `knockOutDeviationBps` band. Each series must satisfy `B × (1 − band) ≥ F`, so a fill inside the band repays the vault. `forceKnockOut` is the owner's lever if the pool cannot fill |
+| Gaps through the barrier | Insurance fund (50% of fees by default) covers shortfalls before LPs do. `badDebtTotal` tracks the rest |
+| LPs exiting ahead of a loss | The vault pauses deposits and withdrawals while any knock-out is due but not executed |
+| Weekend and stale prices | Trading follows the 24/5 market (Sunday 20:00 to Friday 20:00 New York). Mint and redeem need a fresh price. Knock-outs work any time on the last price |
+| Corporate actions | The stock token's `oraclePaused()` flag blocks mint, redeem and knock-out |
+| Misconfigured feed | Per-asset sanity band. RHSPY/USD's first rounds in June 2026 reported 18-decimal answers on an 8-decimal feed; the band turns that into a revert |
+| L2 sequencer outage | Optional Chainlink uptime feed with a grace period |
+| Faulty adapter | The engine checks its own balances after every swap and never trusts reported fill amounts |
+| Inflation attack on the vault | ERC-4626 with a 6-decimal offset |
+| Concentration | Per-underlying open-interest cap, vault utilization cap, deposit cap, at most 32 live series |
 
-Plus an allowlist of underlyings, a kill switch (`setPaused`), `revokeAgent`, and `ownerClose`.
+Mint sizing is exact: the engine sizes the turbos from the oracle price plus the expected execution cost, buys them exact-out and refunds whatever the fill did not use. So `quoteMint` returns exactly what `mint` gives.
 
-Invariants, covered by tests:
+## Verified on Robinhood Chain mainnet
 
-- An agent key can only call `openTurbo` and `closeTurbo` on one immutable engine. It can never move USDG or turbos out of the guard. Only the owner can withdraw.
-- Since a turbo is worth at least zero, **the most an agent can lose in a day is the daily limit** (plus fees), whatever the model decides. A fuzz test checks this across random trade sequences and price crashes.
-- Limits hold even if someone bypasses the MCP server and signs raw transactions with the agent key. The end-to-end test checks this too.
+All checked on-chain on 2026-12-19 (see `contracts/script/RobinhoodMainnet.sol`):
 
-## MCP tools
-
-| Tool | What it does |
+| What | Value |
 | --- | --- |
-| `get_limits` | Limits the guard enforces, what is left today, allowed underlyings, expiry, pause state |
-| `list_turbos` | Series with leverage, knock-out barrier, distance to it, price, and whether this agent may trade it |
-| `quote_turbo` | Turbos for a USDG amount, fee, knock-out level, max loss, daily financing cost, the guard's verdict |
-| `explain_risk` | Scenario table from −20% to +20%, including knock-out, for an open or hypothetical position |
-| `open_turbo` | Buys a turbo through the guard (checks the guard first, simulates, then sends) |
-| `get_positions` | Positions with value, cost, P&L, leverage, distance to knock-out |
-| `close_turbo` | Sells all or part of a position, also collects the residual after a knock-out |
+| SPY Stock Token | `0x117cc2133c37B721F49dE2A7a74833232B3B4C0C` (18 decimals, `uiMultiplier` ≈ 1.004, `oraclePaused()` on the token) |
+| USDG | `0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168` (6 decimals) |
+| Uniswap v4 PoolManager | `0x8366a39CC670B4001A1121B8F6A443A643e40951` |
+| SPY/USDG pool | SPY/USDG, fee 3000 plus 500 pips protocol fee, tick spacing 60, no hooks. Pool id `0xfe2a…26cd`, about $2M TVL. In-range impact about 0.13% per $10k |
+| Chainlink RHSPY/USD | proxy `0x3197…9f6A` (a second proxy `0xa68C…486d` reads the same DualAggregator). 8 decimals, 0.5% deviation, 24h heartbeat on market days, no weekend updates |
 
-Blocked actions come back as one clear sentence, for example `Blocked by the guard: leverage is above the agent's maximum.`
+Fork tests run the real stack against this state: buying 1 SPY on the pool cost 733.49 USDG and selling it back returned 728.37 (0.7% round trip). A 10x turbo bought with a 1,000 USDG budget held 12.36 real SPY; the engine took 972 USDG and refunded the rest, and the vault lent 8,107. After closing half and a simulated knock-out, the vault was repaid in full.
 
-## Quick start
-
-Requires [Foundry](https://book.getfoundry.sh/getting-started/installation) and Node 20+.
+## Tests
 
 ```bash
-./setup.sh                    # installs Solidity deps and npm packages, builds both parts
-cd contracts && forge test    # 34 tests incl. fuzzing
-cd .. && ./scripts/e2e.sh     # Anvil + deploy + a real MCP client calling every tool (13 tests)
+./setup.sh                                   # Solidity deps + npm packages, builds both parts
+cd contracts && forge test                   # 89 tests: unit, fuzz and invariant (fork tests skip)
+RH_RPC_URL=https://rpc.mainnet.chain.robinhood.com forge test --match-contract RobinhoodForkTest
+cd .. && ./scripts/e2e.sh                    # Anvil + real engine + a real MCP client calling every tool
 ```
 
-## Try it with Claude on a local chain
+- **Engine and vault** (41 tests): exact quotes and refunds, vault accounting, financing accrual, pro-rata residuals, gap losses with and without insurance, every revert path, market hours, stale and paused oracles, guardian pause, and a lying-adapter test.
+- **Invariants** (6, 38,400 random calls each, `fail_on_revert` on): turbo supply equals stock units, the stock balance equals open interest, the engine's USDG equals insurance plus treasury plus residuals, total debt equals the sum of series debt, no bad debt with prompt knock-outs, and the vault share price never drops.
+- **Agent layer** (38): guard limits on both the reference mock engine and the real engine, including a fuzz test that daily loss never exceeds the daily limit.
+- **Fork** (4): Chainlink feed, sanity band, Uniswap v4 round trip, full turbo lifecycle on real SPY.
+- **MCP** (11 unit + 13 end-to-end).
+
+## Agent layer
+
+The owner of an `AgentGuard` sets a policy per agent key: `maxPerTrade`, `dailyLimit` (USDG opened per UTC day), `maxLeverageBps`, `canClose`, `expiresAt`. On top of that come an underlying allowlist, a kill switch, `revokeAgent` and `ownerClose`.
+
+- An agent key can only open and close on one immutable engine. It can never move funds out of the guard.
+- A turbo is never worth less than zero, so **the most an agent can lose in a day is its daily limit**, whatever the model decides.
+- The limits hold even when someone bypasses the MCP server and signs raw transactions.
+- The guard books what the engine actually took (after refunds). `checkOpen` also returns the engine's reason, for example `engine: market is closed (stock tokens trade 24/5)`.
+
+| MCP tool | What it does |
+| --- | --- |
+| `get_limits` | Limits, what is left today, allowed underlyings, expiry, pause state |
+| `list_turbos` | Series with leverage, barrier, distance to it, price, and whether this agent may trade it |
+| `quote_turbo` | Turbos for a USDG amount, fee, knock-out level, max loss, daily financing cost, the guard's verdict |
+| `explain_risk` | Scenario table from −20% to +20%, including the knock-out |
+| `open_turbo` | Checks the guard, simulates, then buys through the guard |
+| `get_positions` | Positions valued at the exit quote, with P&L, leverage and distance to knock-out |
+| `close_turbo` | Sells all or part, or collects the residual after a knock-out |
+
+### Try it with Claude on a local chain
 
 ```bash
 anvil                                                          # terminal 1
 cd contracts && forge script script/DeployLocal.s.sol --rpc-url local --broadcast
 ```
 
-This deploys mock USDG, SPY ($600) and NVDA ($180), five turbo series (3x, 5x, 10x long and a 3x short), and a guard funded with 1,000 USDG. Its agent (Anvil account #1) may trade up to 50 USDG per trade and 100 USDG per day, at 5x leverage at most. Addresses are written to `contracts/deployments/local.json`.
-
-Claude Code:
+This deploys the real engine and vault on mock USDG, SPY ($600) and NVDA ($180), with a mock DEX that fills at the oracle price plus 30 bps. It adds five long series (SPY 3x/5x/10x, NVDA 3x/10x), 1M USDG of LP liquidity, and a guard funded with 1,000 USDG. Its agent (Anvil account #1) may trade 50 USDG per trade and 100 per day at up to 5x. Addresses go to `contracts/deployments/local.json`.
 
 ```bash
 claude mcp add knockout \
@@ -76,67 +106,43 @@ claude mcp add knockout \
   -- node $PWD/mcp-server/dist/index.js
 ```
 
-Claude Desktop (`claude_desktop_config.json`):
-
-```json
-{
-  "mcpServers": {
-    "knockout": {
-      "command": "node",
-      "args": ["/absolute/path/to/knockout-protocol/mcp-server/dist/index.js"],
-      "env": {
-        "RPC_URL": "http://127.0.0.1:8545",
-        "CHAIN_ID": "31337",
-        "ENGINE_ADDRESS": "0x...",
-        "GUARD_ADDRESS": "0x...",
-        "AGENT_PRIVATE_KEY": "0x..."
-      }
-    }
-  }
-}
-```
-
-Then ask: *"What are my limits? Quote 25 USDG of the SPY 3x turbo and explain the risk."*
-
-The private key above is Anvil's public dev key. Never use it on a real network.
-
-## Configuration
+Then ask: *"What are my limits? Quote 25 USDG of the SPY 3x turbo and explain the risk."* That key is Anvil's public dev key; never use it on a real network.
 
 | Variable | Meaning |
 | --- | --- |
 | `RPC_URL` | JSON-RPC endpoint (default `http://127.0.0.1:8545`) |
 | `CHAIN_ID` | `4663` Robinhood Chain, `46630` testnet, `31337` Anvil (default) |
 | `ENGINE_ADDRESS` / `GUARD_ADDRESS` | turbo engine and the agent's guard |
-| `AGENT_PRIVATE_KEY` | the agent's key. Omit it for read-only mode |
-| `AGENT_ADDRESS` | agent address in read-only mode |
+| `AGENT_PRIVATE_KEY` | the agent's key. Omit it for read-only mode (then set `AGENT_ADDRESS`) |
 | `DEPLOYMENT_FILE` | JSON with `engine`, `guard`, `chainId` (overridden by the variables above) |
 
-The server does not read `.env` by itself: use `node --env-file=.env dist/index.js` (see `mcp-server/.env.example`).
+## Proposed parameters for a SPY beta
 
-## Plugging in the real turbo core
+| Parameter | Value | Why |
+| --- | --- | --- |
+| Barrier buffer `B / F` | ≥ 1.05 | covers the 0.5% oracle deviation, about 0.35% pool fee, impact and a margin for gaps |
+| `executionCostBps` | 60–100 | pool fee plus impact; whatever is not used is refunded |
+| `maxDeviationBps` / `knockOutDeviationBps` | 150 / 400 | nested bands; `1.05 × (1 − 4%) ≥ 1` |
+| `maxStaleness` | 26 h | the feed's heartbeat is 24 h on market days |
+| Open-interest cap | about 150 SPY | keeps a full knock-out sale near 1–1.5% impact on the current pool |
+| Vault caps | 80–90% utilization, small deposit cap | beta |
+| Fees | 10 bps of notional per side, 50% to insurance | |
+| Market hours | 01:00 Mon – 01:00 Sat UTC in winter; 00:00–00:00 after the DST switch on 2027-03-14 | the owner updates them at each switch |
 
-The agent layer only talks to `ITurboEngine`. When the real engine (LP vault, Chainlink price feeds, stock-token backing) implements that interface with the same behaviour as `MockTurboEngine`, point `ENGINE_ADDRESS` at it and create guards with `AgentGuardFactory.createGuard(engine)`. Nothing in the guard or the MCP server changes.
+## Known limitations
 
-## Testnet demo
-
-`DeployLocal.s.sol` also works on Robinhood Chain testnet (chain id 46630) for a demo with mock tokens. Take the RPC URL from [docs.robinhood.com/chain/connecting](https://docs.robinhood.com/chain/connecting):
-
-```bash
-DEPLOYER_PK=0x... AGENT_ADDRESS=0x... forge script script/DeployLocal.s.sol --rpc-url <testnet RPC> --broadcast
-```
-
-The agent key needs a little testnet ETH for gas. Do not put mocks on mainnet.
-
-## Security notes
-
-- **Unaudited.** Do not use with real money before the core is built and both parts are audited.
-- The agent key is a hot key. Keep only gas ETH on it. All value sits in the guard, behind its limits.
-- Keep the owner key separate, ideally on a hardware wallet. `renounceOwnership` is disabled so funds cannot be locked by accident.
-- The daily limit resets at 00:00 UTC, so in the minutes around midnight an agent can use two days' limits back to back.
-- Stock Tokens are not available to US persons and are restricted in some other countries (including Canada, the UK and Switzerland). A public front end needs geofencing.
+- **Unaudited.** No real money before an audit.
+- **Long only.** Shorts need stock borrowing, which does not exist on-chain yet.
+- **Execution cost.** A 10x round trip on the 0.35% pool costs about 9% of the premium. Cheaper routing (other SPY pools, netting mints against redeems) is the next big UX improvement.
+- **Trusted owner.** The owner can change the price feed and swap adapter. Put the owner behind a multisig and a timelock before launch.
+- Market hours are a weekly window: holidays need a guardian pause, and DST needs an owner update.
+- The daily agent limit resets at 00:00 UTC, so around midnight an agent can use two days' limits back to back.
+- Before mainnet, confirm the standard RHSPY proxy (versus the SVR variant) on Chainlink's address page and configure the sequencer uptime feed.
+- Stock Tokens are not available to US persons and are restricted in other countries (including Canada, the UK and Switzerland). A public front end needs geofencing.
 
 ## Next steps
 
-1. Turbo core: LP vault in USDG, Chainlink feeds, real stock-token backing, knock-out keeper.
-2. x402 endpoints for paid signals (for example knock-out probability) in USDG.
-3. ERC-8004 identity so agents can build a public track record.
+1. Mainnet deploy script with the parameters above, a multisig owner and a timelock.
+2. Keeper bot for knock-outs and for listing new series as old ones drift away from target leverage.
+3. Front end with geofencing, plus a demo video of Claude trading through a guard.
+4. Audit, then a capped mainnet beta on SPY.

@@ -26,6 +26,7 @@ interface ITurboEngine {
     }
 
     event SeriesCreated(uint256 indexed seriesId, address turbo, address indexed underlying, bool isLong);
+    /// @dev `usdgIn` is the USDG actually paid (premium + fee); any unused budget was refunded to the payer.
     event Minted(
         uint256 indexed seriesId, address indexed payer, address indexed to, uint256 usdgIn, uint256 turbosOut
     );
@@ -42,6 +43,10 @@ interface ITurboEngine {
 
     /// @notice Oracle price of the series' underlying (USD, 1e18).
     function spotPrice(uint256 seriesId) external view returns (uint256);
+
+    /// @notice Whether new turbos of the series can be minted right now and, if not, a readable reason
+    ///         (knocked out, market closed, stale price, open-interest cap, LP liquidity, ...).
+    function canMint(uint256 seriesId) external view returns (bool ok, string memory reason);
 
     /// @return turbosOut Turbos received for `usdgIn` (0 if the series cannot be minted).
     /// @return fee USDG fee included in `usdgIn`.

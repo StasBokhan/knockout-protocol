@@ -94,7 +94,8 @@ describe.skipIf(!RUN)("MCP server end-to-end on Anvil", { timeout: 120_000 }, ()
 
   it("quotes with knock-out level, max loss and the guard's verdict", async () => {
     const { data, text } = await call("quote_turbo", { seriesId: 0, usdgAmount: 50 });
-    expect(Number(data.turbosOut)).toBeCloseTo(0.24925, 4);
+    // 50 / (600 * 1.003 * 1.001 - 400): oracle price + expected DEX cost + 10 bps fee, minus F
+    expect(Number(data.turbosOut)).toBeCloseTo(0.24703, 4);
     expect(data.maxLossUsdg).toBe(50);
     expect(data.series.knockOutBarrierUsd).toBeCloseTo(420, 0);
     expect(data.guardCheck.allowed).toBe(true);
@@ -105,9 +106,11 @@ describe.skipIf(!RUN)("MCP server end-to-end on Anvil", { timeout: 120_000 }, ()
     const { isError, data } = await call("open_turbo", { seriesId: 0, usdgAmount: 50 });
     expect(isError).toBe(false);
     expect(data.txHash).toMatch(/^0x[0-9a-f]{64}$/);
-    expect(Number(data.turbosReceived)).toBeCloseTo(0.24925, 4);
+    expect(Number(data.turbosReceived)).toBeCloseTo(0.24703, 4);
     expect(data.entryLeverage).toBe(3);
-    expect(data.remainingTodayUsdg).toBe(50);
+    expect(data.usdgSpent).toBeLessThanOrEqual(50);
+    expect(data.usdgSpent).toBeGreaterThan(49.99);
+    expect(data.remainingTodayUsdg).toBeCloseTo(50, 2);
   });
 
   it("blocks a trade above the per-trade limit", async () => {
@@ -146,8 +149,9 @@ describe.skipIf(!RUN)("MCP server end-to-end on Anvil", { timeout: 120_000 }, ()
     const { data } = await call("get_positions");
     expect(data.openPositions).toBe(2);
     const spy = data.positions.find((p: { seriesId: number }) => p.seriesId === 0);
-    expect(spy.pnlUsdg).toBeGreaterThan(14);
-    expect(spy.pnlPct).toBeGreaterThan(28);
+    // valued at the exit quote, so the exit spread and fee are already deducted
+    expect(spy.pnlUsdg).toBeGreaterThan(13);
+    expect(spy.pnlPct).toBeGreaterThan(26);
   });
 
   it("explains the risk of the open position", async () => {
@@ -160,7 +164,7 @@ describe.skipIf(!RUN)("MCP server end-to-end on Anvil", { timeout: 120_000 }, ()
   it("closes a winning position", async () => {
     const { isError, data } = await call("close_turbo", { seriesId: 0 });
     expect(isError).toBe(false);
-    expect(data.usdgReceived).toBeGreaterThan(64);
+    expect(data.usdgReceived).toBeGreaterThan(63);
   });
 
   it("caps the loss at the premium after a knock-out", async () => {
@@ -169,8 +173,9 @@ describe.skipIf(!RUN)("MCP server end-to-end on Anvil", { timeout: 120_000 }, ()
     expect(positions.data.positions[0]).toMatchObject({ seriesId: 2, knockedOut: true });
 
     const { data } = await call("close_turbo", { seriesId: 2 });
-    expect(data.usdgReceived).toBeGreaterThan(4);
-    expect(data.usdgReceived).toBeLessThan(5);
+    // residual after selling the stock at 125 minus 30 bps and repaying F = 120
+    expect(data.usdgReceived).toBeGreaterThan(3.5);
+    expect(data.usdgReceived).toBeLessThan(4.5);
 
     const balance = await publicClient.readContract({
       address: deployment.usdg,

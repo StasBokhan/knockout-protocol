@@ -403,16 +403,19 @@ export class TurboService {
       }),
       this.describeSeries(id),
     ]);
+    // The engine refunds the part of the budget the fill did not use; the event carries what was paid.
+    const paid = event ? num(event.args.usdgIn, decimals) : usdgAmount;
     return {
       txHash: hash,
       seriesId: id,
       turbo: series.turboSymbol,
-      usdgSpent: usdgAmount,
+      usdgSpent: paid,
+      usdgRefunded: round(usdgAmount - paid, 6),
       turbosReceived: formatUnits(event?.args.turbosOut ?? 0n, 18),
       entryLeverage: event ? round(Number(event.args.leverageBps) / 10_000) : series.leverage,
       knockOutBarrierUsd: series.knockOutBarrierUsd,
       distanceToKnockOutPct: series.distanceToKnockOutPct,
-      maxLossUsdg: usdgAmount,
+      maxLossUsdg: paid,
       remainingTodayUsdg: num(remaining, decimals),
     };
   }

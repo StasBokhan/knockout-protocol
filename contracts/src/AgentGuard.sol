@@ -147,14 +147,23 @@ contract AgentGuard is Ownable2Step, ReentrancyGuard {
         uint256 lev = _leverageBps(engine.spotPrice(seriesId), s.financingLevel, s.isLong);
         if (lev > p.maxLeverageBps) revert LeverageTooHigh(lev, p.maxLeverageBps);
 
+        // Reserve the full amount first, then book what the engine actually took (it refunds unused budget).
         // Safe casts: the day index fits in uint64 for billions of years, and spent + usdgIn <= dailyLimit (uint128).
+        uint64 day = uint64(block.timestamp / 1 days);
         // forge-lint: disable-next-line(unsafe-typecast)
-        usage[msg.sender] = Usage({day: uint64(block.timestamp / 1 days), spent: uint192(spent + usdgIn)});
-        costBasis[seriesId] += usdgIn;
+        usage[msg.sender] = Usage({day: day, spent: uint192(spent + usdgIn)});
 
+        uint256 balanceBefore = usdg.balanceOf(address(this));
         usdg.forceApprove(address(engine), usdgIn);
         turbosOut = engine.mint(seriesId, usdgIn, minTurbosOut, address(this));
-        emit TurboOpened(msg.sender, seriesId, usdgIn, turbosOut, lev);
+        usdg.forceApprove(address(engine), 0);
+        uint256 paid = balanceBefore - usdg.balanceOf(address(this));
+        if (paid > usdgIn) revert ExceedsPerTrade(paid, usdgIn); // the engine may never take more than approved
+
+        // forge-lint: disable-next-line(unsafe-typecast)
+        usage[msg.sender] = Usage({day: day, spent: uint192(spent + paid)});
+        costBasis[seriesId] += paid;
+        emit TurboOpened(msg.sender, seriesId, paid, turbosOut, lev);
     }
 
     function closeTurbo(uint256 seriesId, uint256 turbosIn, uint256 minUsdgOut)
@@ -205,6 +214,8 @@ contract AgentGuard is Ownable2Step, ReentrancyGuard {
             return (false, "leverage is above the agent's maximum");
         }
         if (usdg.balanceOf(address(this)) < usdgIn) return (false, "guard has not enough USDG");
+        (bool mintable, string memory why) = engine.canMint(seriesId);
+        if (!mintable) return (false, string.concat("engine: ", why));
         return (true, "");
     }
 
