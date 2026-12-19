@@ -1,0 +1,35 @@
+{
+  "name": "knockout-keeper",
+  "version": "0.1.0",
+  "description": "Keeper for Knockout: knocks out turbo series whose barrier has been touched and can relist leverage levels",
+  "type": "module",
+  "bin": {
+    "knockout-keeper": "dist/index.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/index.js",
+    "dev": "tsx src/index.ts",
+    "abis": "node scripts/export-abis.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run test/levels.test.ts",
+    "test:e2e": "KEEPER_E2E=1 vitest run test/keeper.e2e.test.ts"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "viem": "^2.58.14",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  }
+}

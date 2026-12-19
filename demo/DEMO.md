@@ -64,25 +64,25 @@ Claude calls `get_limits`: 500 of 500 USDG left today, at most 250 per trade, le
 `list_turbos`: 3x, 5x, 10x and 15x. Three are tradable for this agent; the 15x is not.
 
 **3. Quote and risk.** Ask: *"Quote 200 USDG of the 10x and explain the risk."*
-`quote_turbo` and `explain_risk`: 2.47 turbos, knock-out if SPY falls 5.5% to $688.77, maximum loss 200 USDG, and every 1% move in SPY moves the position about 10%.
+`quote_turbo` and `explain_risk`: 2.54 turbos, knock-out if SPY falls 5.5% to $688.77, maximum loss 200 USDG, and every 1% move in SPY moves the position about 10%.
 
 **4. Open.** Ask: *"Buy it."*
-`open_turbo`: it costs 188.51 USDG, and the unused budget comes back. Real SPY was bought on Uniswap and sits in the engine, one token per turbo.
+`open_turbo`: it costs 193.76 USDG, and the unused budget comes back. Real SPY was bought on Uniswap and sits in the engine, one token per turbo.
 
 **5. Guardrails.** Ask: *"Put 50 USDG into the 15x."*
 Blocked by the guard: leverage is above the agent's maximum. Then: *"Then 300 USDG into the 3x."* Blocked: above the per-trade limit.
 
 **6. The market rises.** Terminal 2: `scripts/market.sh up 3`. Ask: *"How are my positions?"*
-`get_positions`: worth 213.82 USDG, a profit of about 25 at the exit quote. Ask: *"Take the profit."*
-`close_turbo`: 225.79 USDG back, +37 on 188.51 (+20%) from a 3% move.
+`get_positions`: worth 225.48 USDG, a profit of about 32 at the exit quote. Ask: *"Take the profit."*
+`close_turbo`: 232.07 USDG back, +38 on 193.76 (+20%) from a 3% move.
 
-**7. The crash.** Terminal 2, off camera: `scripts/market.sh reset`. Ask: *"Open 250 USDG of the 10x again."* It costs 235.70.
+**7. The crash.** Terminal 2, off camera: `scripts/market.sh reset`. Ask: *"Open 250 USDG of the 10x again."* It costs 242.27.
 Terminal 2: `scripts/market.sh down 6`. The keeper prints `knocked out series 2`. Ask: *"What happened to my position?"*
-`get_positions`: knocked out, worth 63.03 USDG. Ask: *"Close it."*
-`close_turbo`: 63.03 back. A 6% drop on 10x cost 172.67, and the loss could never exceed what was paid: no liquidation spiral, no margin call.
+`get_positions`: knocked out, worth 64.14 USDG. Ask: *"Close it."*
+`close_turbo`: 64.14 back. A 6% drop on 10x cost 178.13, and the loss could never exceed what was paid: no liquidation spiral, no margin call.
 
 **8. The daily limit.** Ask: *"One more: 100 USDG of the 3x."*
-Blocked: only 75.79 USDG of today's limit is left.
+Blocked: only 63.98 USDG of today's limit is left.
 
 Closing line: *"The agent never had the keys to the money. Every limit was enforced by a smart contract, on real Robinhood Chain liquidity."*
 

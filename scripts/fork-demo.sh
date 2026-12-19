@@ -14,8 +14,10 @@ PORT="${PORT:-8545}"
 RPC="http://127.0.0.1:${PORT}"
 FORK_URL="${RH_RPC_URL:-https://rpc.mainnet.chain.robinhood.com}"
 DEPLOYMENT="$ROOT/contracts/deployments/fork.json"
-# Anvil's public dev accounts: #0 deploys and moves the market, #1 is the agent. Local use only.
+# Anvil's public dev accounts: #0 deploys and moves the market, #1 is the agent, #2 is the dApp's demo trader.
+# Local use only.
 DEPLOYER=0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266
+TRADER=0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC
 AGENT_PK=0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d
 USDG=0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168
 SPY=0x117cc2133c37B721F49dE2A7a74833232B3B4C0C
@@ -40,13 +42,14 @@ done
 echo "    fork block $(cast block-number --rpc-url "$RPC"), chain id $(cast chain-id --rpc-url "$RPC")"
 
 cd "$ROOT/contracts"
-fund() {
+fund() { # token holder amount
   forge script script/demo/FundForkAccount.s.sol --rpc-url "$RPC" --no-storage-caching \
-    --sig "run(address,address,uint256)" "$1" "$DEPLOYER" "$2" --silent
+    --sig "run(address,address,uint256)" "$1" "$2" "$3" --silent
 }
-echo "==> funding the deployer on the fork (5M USDG, 3,000 SPY)"
-fund "$USDG" 5000000000000
-fund "$SPY" 3000000000000000000000
+echo "==> funding the deployer (5M USDG, 3,000 SPY) and the demo trader (10,000 USDG) on the fork"
+fund "$USDG" "$DEPLOYER" 5000000000000
+fund "$SPY" "$DEPLOYER" 3000000000000000000000
+fund "$USDG" "$TRADER" 10000000000
 cast rpc evm_mine --rpc-url "$RPC" >/dev/null # new block number, so no cached pre-funding state is reused
 [ "$(cast call "$USDG" "balanceOf(address)(uint256)" "$DEPLOYER" --rpc-url "$RPC" | awk '{print $1}')" = "5000000000000" ] ||
   { echo "Funding failed: the deployer has no USDG on the fork." >&2; exit 1; }
@@ -55,6 +58,7 @@ echo "==> deploying vault, engine, guard and the demo market"
 # --no-storage-caching: forge caches fork state per chain id and block, and this fork shares mainnet's chain id
 forge script script/demo/DeployFork.s.sol --rpc-url "$RPC" --broadcast --no-storage-caching --silent
 
+mkdir -p "$ROOT/app/public" && cp "$DEPLOYMENT" "$ROOT/app/public/deployment.json"
 MARKET=$(node -p "require('$DEPLOYMENT').market")
 PRICE=$(cast to-unit "$(cast call "$MARKET" "getPrice(address)(uint256,uint256)" "$SPY" --rpc-url "$RPC" | head -1 | awk '{print $1}')" ether | awk '{printf "%.2f", $1}')
 
@@ -69,6 +73,9 @@ Connect Claude Code:
     --env RPC_URL=$RPC \\
     --env AGENT_PRIVATE_KEY=$AGENT_PK \\
     -- node $ROOT/mcp-server/dist/index.js
+
+Open the dApp (the demo trader holds 10,000 USDG):
+  cd app && npm run dev        then http://127.0.0.1:5173
 
 Move the market from another terminal (oracle and Uniswap pool move together, then a keeper pass runs):
   scripts/market.sh up 3      scripts/market.sh down 6      scripts/market.sh reset      scripts/market.sh price

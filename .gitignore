@@ -6,8 +6,11 @@ contracts/lib/
 contracts/deployments/*.json
 
 # Node
-mcp-server/node_modules/
+node_modules/
 mcp-server/dist/
+keeper/dist/
+app/dist/
+app/public/deployment.json
 
 # Secrets
 .env

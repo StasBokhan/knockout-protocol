@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Installs dependencies and builds both parts.
+# Installs dependencies and builds the contracts, the MCP server, the keeper and the dApp.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 
@@ -15,4 +15,15 @@ npm install
 npm run abis
 npm run build
 
-echo "Done. Next: 'cd contracts && forge test' and './scripts/e2e.sh'."
+echo "==> Keeper"
+cd "$ROOT/keeper"
+npm install
+npm run abis
+npm run build
+
+echo "==> dApp"
+cd "$ROOT/app"
+npm install
+npm run abis
+
+echo "Done. Next: 'cd contracts && forge test', './scripts/e2e.sh', or 'scripts/fork-demo.sh' for the full demo."
