@@ -1,4 +1,4 @@
-import { erc20Abi, maxUint256, parseEventLogs, type Address, type PublicClient } from "viem";
+import { erc20Abi, maxUint256, parseAbi, parseEventLogs, type Address, type PublicClient } from "viem";
 import { lpVaultAbi, turboEngineAbi } from "./abis";
 import type { Deployment, Wallet } from "./chain";
 
@@ -111,6 +111,19 @@ export async function rollTurbo(
   const receipt = await sendAndWait(pc, wallet, request);
   const [rolled] = parseEventLogs({ abi: turboEngineAbi, eventName: "Rolled", logs: receipt.logs });
   return { usdgOut: rolled?.args.usdgOut ?? 0n, usdgIn: rolled?.args.usdgIn ?? 0n };
+}
+
+/** Testnet only: the test USDG token lets anyone mint. */
+export async function mintTestUsdg(pc: PublicClient, wallet: Wallet, d: Deployment, amount: bigint, notify: Notify) {
+  notify("Minting test USDG…");
+  const { request } = await pc.simulateContract({
+    account: wallet.client.account ?? wallet.address,
+    address: d.usdg,
+    abi: parseAbi(["function mint(address to, uint256 amount)"]),
+    functionName: "mint",
+    args: [wallet.address, amount],
+  });
+  await sendAndWait(pc, wallet, request);
 }
 
 export async function depositToVault(pc: PublicClient, wallet: Wallet, d: Deployment, amount: bigint, notify: Notify) {

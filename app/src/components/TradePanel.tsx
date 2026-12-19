@@ -130,8 +130,8 @@ export function TradePanel({
         {busy ? "Working…" : wallet ? "Buy turbo" : "Connect a wallet to buy"}
       </button>
       <p className="fineprint">
-        Each turbo is backed by one {series.underlyingSymbol} token bought on Uniswap. Whatever the fill does not use
-        comes back to you.
+        Each turbo is backed by one {series.underlyingSymbol} token bought on {d.testnet ? "the test DEX" : "Uniswap"}.
+        Whatever the fill does not use comes back to you.
       </p>
     </section>
   );

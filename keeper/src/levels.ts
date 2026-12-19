@@ -28,6 +28,31 @@ export function missingLevels(levels: readonly number[], liveLeverages: readonly
   return levels.filter((_, i) => !covered.has(i));
 }
 
+/**
+ * What a ladder pass should change for one underlying, given its active series and their leverage now.
+ * Each level keeps the series nearest to it; another series that drifted onto an already covered level is
+ * retired (no new buyers; holders can still sell or roll out), and every uncovered level gets a new series.
+ */
+export function planLadder(
+  levels: readonly number[],
+  series: readonly { id: bigint; leverage: number }[],
+): { list: number[]; retire: bigint[] } {
+  const keep = new Map<number, { id: bigint; distance: number }>();
+  const retire: bigint[] = [];
+  for (const s of series) {
+    if (!Number.isFinite(s.leverage)) continue;
+    const i = nearestLevel(levels, s.leverage);
+    const distance = s.leverage > levels[i] ? s.leverage / levels[i] : levels[i] / s.leverage;
+    const kept = keep.get(i);
+    if (!kept) keep.set(i, { id: s.id, distance });
+    else if (distance < kept.distance) {
+      retire.push(kept.id);
+      keep.set(i, { id: s.id, distance });
+    } else retire.push(s.id);
+  }
+  return { list: levels.filter((_, i) => !keep.has(i)), retire };
+}
+
 /** Financing level and barrier for a new series at `level` leverage, with B = F * buffer. */
 export function seriesParams(spot: bigint, level: number, bufferBps: number): { financingLevel: bigint; barrier: bigint } {
   const scaled = BigInt(Math.round(level * 1_000));

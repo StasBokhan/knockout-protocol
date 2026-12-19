@@ -1,0 +1,48 @@
+# Contracts (unit, fuzz, invariant), MCP server, keeper and dApp checks on every push and pull request.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request: {}
+
+permissions:
+  contents: read
+
+jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: contracts
+    steps:
+      - uses: actions/checkout@v4
+      - uses: foundry-rs/foundry-toolchain@v1
+      - name: Dependencies
+        run: |
+          forge install foundry-rs/forge-std@v1.18.0 --no-git
+          forge install OpenZeppelin/openzeppelin-contracts@v5.1.0 --no-git
+      - run: forge fmt --check
+      - run: forge build --sizes
+      - run: forge test
+
+  typescript:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        package: [mcp-server, keeper, app]
+    defaults:
+      run:
+        working-directory: ${{ matrix.package }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ${{ matrix.package }}/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - name: Unit tests
+        if: matrix.package != 'app'
+        run: npm test

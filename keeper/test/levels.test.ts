@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { leverageOf, missingLevels, nearestLevel, rateWad, seriesParams } from "../src/levels.js";
+import { leverageOf, missingLevels, nearestLevel, planLadder, rateWad, seriesParams } from "../src/levels.js";
 
 const usd = (n: number) => BigInt(Math.round(n * 1e6)) * 10n ** 12n;
 const LEVELS = [3, 5, 10, 15];
@@ -30,6 +30,18 @@ describe("leverage levels", () => {
     expect(financingLevel).toBe(usd(540));
     expect(barrier).toBe(usd(567));
     expect(leverageOf(usd(600), financingLevel)).toBe(10);
+  });
+
+  it("plans a ladder: keeps the nearest series per level, retires drifted duplicates, lists the gaps", () => {
+    // A fresh ladder needs nothing.
+    const fresh = [3, 5, 10, 15].map((leverage, i) => ({ id: BigInt(i), leverage }));
+    expect(planLadder(LEVELS, fresh)).toEqual({ list: [], retire: [] });
+    // SPY +10%: 3x -> 2.54x, 5x -> 3.67x, 10x -> 5.5x, 15x -> 7.1x. Both of the first two sit nearest 3x;
+    // the closer one stays, the other is retired, and 15x needs a new series.
+    const after = [2.54, 3.67, 5.5, 7.1].map((leverage, i) => ({ id: BigInt(i), leverage }));
+    expect(planLadder(LEVELS, after)).toEqual({ list: [15], retire: [1n] });
+    // Nothing listed at all: every level is missing.
+    expect(planLadder(LEVELS, [])).toEqual({ list: LEVELS, retire: [] });
   });
 
   it("converts the financing rate", () => {

@@ -158,6 +158,25 @@ h2 {
   margin-right: 6px;
 }
 
+.faucet {
+  margin-left: 12px;
+  background: none;
+  border: 1px solid var(--price);
+  border-radius: 2px;
+  padding: 4px 10px;
+  color: var(--price);
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.faucet:hover:not(:disabled) {
+  background: var(--price);
+  color: #fff;
+}
+
 .notice-bar {
   display: flex;
   align-items: center;

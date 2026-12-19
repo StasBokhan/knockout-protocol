@@ -45,6 +45,8 @@ type GuardLog = {
   leverage?: number;
 };
 
+const MAX_LOG_RANGE = 9_000n;
+
 const order = (a: { block: bigint; logIndex: number }, b: { block: bigint; logIndex: number }) =>
   a.block === b.block ? a.logIndex - b.logIndex : a.block < b.block ? -1 : 1;
 
@@ -62,8 +64,15 @@ export class EventStore {
     this.next = BigInt(d.deployBlock);
   }
 
+  /** Public RPCs cap the block range of a log query, so history is read in chunks. */
   async sync(pc: PublicClient, toBlock: bigint): Promise<void> {
-    if (toBlock < this.next) return;
+    while (this.next <= toBlock) {
+      const end = this.next + MAX_LOG_RANGE - 1n < toBlock ? this.next + MAX_LOG_RANGE - 1n : toBlock;
+      await this.syncRange(pc, end);
+    }
+  }
+
+  private async syncRange(pc: PublicClient, toBlock: bigint): Promise<void> {
     const range = { fromBlock: this.next, toBlock };
     const engine = { address: this.d.engine, abi: turboEngineAbi } as const;
     const guard = { address: this.d.guard, abi: agentGuardAbi } as const;

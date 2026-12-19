@@ -15,10 +15,15 @@ const schema = z.object({
 
 export type Config = z.infer<typeof schema>;
 
+const PUBLIC_RPC: Record<number, string> = {
+  4663: "https://rpc.mainnet.chain.robinhood.com",
+  46630: "https://rpc.testnet.chain.robinhood.com",
+};
+
 /**
  * Reads configuration from the environment.
  *
- *   RPC_URL            JSON-RPC endpoint (default http://127.0.0.1:8545)
+ *   RPC_URL            JSON-RPC endpoint (default: the public RPC of CHAIN_ID, or http://127.0.0.1:8545)
  *   CHAIN_ID           4663 = Robinhood Chain, 46630 = testnet, 31337 = Anvil (default)
  *   ENGINE_ADDRESS     turbo engine
  *   GUARD_ADDRESS      AgentGuard that holds the funds and enforces the limits
@@ -31,9 +36,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   if (env.DEPLOYMENT_FILE) {
     fromFile = JSON.parse(readFileSync(env.DEPLOYMENT_FILE, "utf8"));
   }
+  const chainId = Number(env.CHAIN_ID ?? fromFile.chainId ?? 31337);
   const result = schema.safeParse({
-    rpcUrl: env.RPC_URL ?? "http://127.0.0.1:8545",
-    chainId: env.CHAIN_ID ?? fromFile.chainId ?? 31337,
+    rpcUrl: env.RPC_URL ?? PUBLIC_RPC[chainId] ?? "http://127.0.0.1:8545",
+    chainId,
     engine: env.ENGINE_ADDRESS ?? fromFile.engine,
     guard: env.GUARD_ADDRESS ?? fromFile.guard,
     agentPrivateKey: env.AGENT_PRIVATE_KEY || undefined,
