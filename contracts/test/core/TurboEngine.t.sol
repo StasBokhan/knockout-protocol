@@ -444,6 +444,38 @@ contract TurboEngineTest is CoreBase {
         _mint(alice, SPY_3X, 1_000e6);
     }
 
+    function test_KeeperCanListAndRetireButNothingElse() public {
+        vm.prank(alice);
+        vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, alice));
+        engine.setKeeper(alice);
+
+        vm.expectEmit(address(engine));
+        emit TurboEngine.KeeperSet(keeper);
+        engine.setKeeper(keeper);
+        assertEq(engine.keeper(), keeper);
+
+        vm.startPrank(keeper);
+        uint256 id = engine.createSeries(address(spy), 450e18, 472.5e18, 0.07e18);
+        engine.setActive(id, false);
+        vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, keeper));
+        engine.setActive(id, true); // only the owner reopens a series
+        vm.expectRevert(TurboEngine.BarrierBufferTooSmall.selector); // listing checks bind the keeper too
+        engine.createSeries(address(spy), 540e18, 550e18, 0.07e18);
+        vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, keeper));
+        engine.setMarket(address(spy), 1 days, COST_BPS, BAND_BPS, KO_BAND_BPS, type(uint128).max);
+        vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, keeper));
+        engine.withdrawTreasury(keeper, 0);
+        vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, keeper));
+        engine.setKeeper(alice);
+        vm.stopPrank();
+
+        engine.setActive(id, true);
+        engine.setKeeper(address(0)); // revoked
+        vm.prank(keeper);
+        vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, keeper));
+        engine.createSeries(address(spy), 450e18, 472.5e18, 0.07e18);
+    }
+
     function test_SetMarket_KeepsBandsNestedAndBarriersSafe() public {
         vm.expectRevert(TurboEngine.InvalidParams.selector);
         engine.setMarket(address(spy), 1 days, 200, 100, 300, 1e24); // cost above band

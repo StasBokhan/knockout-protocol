@@ -51,7 +51,13 @@ export type VaultView = {
   availableToLend: bigint;
   insuranceFund: bigint;
   sharePrice: number; // USDG per share-unit, 1 at launch
+  maxUtilizationBps: number; // lending stops here
+  depositCap: bigint; // total deposits allowed
+  depositsPaused: boolean;
 };
+
+/** Who controls the engine. The owner may hand it over in two steps, so a pending owner can exist. */
+export type AdminView = { owner: Address; pendingOwner: Address };
 
 export type UserView = {
   address: Address;
@@ -63,6 +69,7 @@ export type UserView = {
   vaultShares: bigint;
   vaultAssets: bigint;
   maxWithdraw: bigint;
+  maxDeposit: bigint;
   holdings: Holding[];
 };
 
@@ -89,6 +96,7 @@ export type ProtocolState = {
   vault: VaultView;
   user: UserView | null;
   guard: GuardView;
+  admin: AdminView;
 };
 
 // Immutable per series: cache symbols across polls.
@@ -153,18 +161,37 @@ export async function readState(pc: PublicClient, d: Deployment, userAddress: Ad
     pricePerTurbo: spot > s.financingLevel && !s.knockedOut ? spot - s.financingLevel : 0n,
   }));
 
-  const [totalAssets, idle, totalDebt, utilizationBps, totalSupply, lossPending, availableToLend, oneShare, insuranceFund] =
-    await Promise.all([
-      pc.readContract({ ...vault, functionName: "totalAssets" }),
-      pc.readContract({ ...vault, functionName: "idle" }),
-      pc.readContract({ ...vault, functionName: "totalDebt" }),
-      pc.readContract({ ...vault, functionName: "utilizationBps" }),
-      pc.readContract({ ...vault, functionName: "totalSupply" }),
-      pc.readContract({ ...vault, functionName: "lossPending" }),
-      pc.readContract({ ...vault, functionName: "availableToLend" }),
-      pc.readContract({ ...vault, functionName: "convertToAssets", args: [10n ** 12n] }), // 1 share (12 decimals)
-      pc.readContract({ ...engine, functionName: "insuranceFund" }),
-    ]);
+  const [
+    totalAssets,
+    idle,
+    totalDebt,
+    utilizationBps,
+    totalSupply,
+    lossPending,
+    availableToLend,
+    oneShare,
+    insuranceFund,
+    maxUtilizationBps,
+    depositCap,
+    depositsPaused,
+    owner,
+    pendingOwner,
+  ] = await Promise.all([
+    pc.readContract({ ...vault, functionName: "totalAssets" }),
+    pc.readContract({ ...vault, functionName: "idle" }),
+    pc.readContract({ ...vault, functionName: "totalDebt" }),
+    pc.readContract({ ...vault, functionName: "utilizationBps" }),
+    pc.readContract({ ...vault, functionName: "totalSupply" }),
+    pc.readContract({ ...vault, functionName: "lossPending" }),
+    pc.readContract({ ...vault, functionName: "availableToLend" }),
+    pc.readContract({ ...vault, functionName: "convertToAssets", args: [10n ** 12n] }), // 1 share (12 decimals)
+    pc.readContract({ ...engine, functionName: "insuranceFund" }),
+    pc.readContract({ ...vault, functionName: "maxUtilizationBps" }),
+    pc.readContract({ ...vault, functionName: "depositCap" }),
+    pc.readContract({ ...vault, functionName: "depositsPaused" }),
+    pc.readContract({ ...engine, functionName: "owner" }),
+    pc.readContract({ ...engine, functionName: "pendingOwner" }),
+  ]);
 
   const holdingsOf = async (owner: Address, withCostBasis: boolean): Promise<Holding[]> => {
     const balances = await Promise.all(
@@ -194,20 +221,22 @@ export async function readState(pc: PublicClient, d: Deployment, userAddress: Ad
 
   let user: UserView | null = null;
   if (userAddress) {
-    const [eth, usdg, engineAllowance, vaultAllowance, vaultShares, maxWithdraw, balances, holdings] = await Promise.all([
-      pc.getBalance({ address: userAddress }),
-      pc.readContract({ address: d.usdg, abi: erc20Abi, functionName: "balanceOf", args: [userAddress] }),
-      pc.readContract({ address: d.usdg, abi: erc20Abi, functionName: "allowance", args: [userAddress, d.engine] }),
-      pc.readContract({ address: d.usdg, abi: erc20Abi, functionName: "allowance", args: [userAddress, d.vault] }),
-      pc.readContract({ ...vault, functionName: "balanceOf", args: [userAddress] }),
-      pc.readContract({ ...vault, functionName: "maxWithdraw", args: [userAddress] }),
-      Promise.all(
-        series.map((s) =>
-          pc.readContract({ address: s.turbo, abi: erc20Abi, functionName: "balanceOf", args: [userAddress] }),
+    const [eth, usdg, engineAllowance, vaultAllowance, vaultShares, maxWithdraw, maxDeposit, balances, holdings] =
+      await Promise.all([
+        pc.getBalance({ address: userAddress }),
+        pc.readContract({ address: d.usdg, abi: erc20Abi, functionName: "balanceOf", args: [userAddress] }),
+        pc.readContract({ address: d.usdg, abi: erc20Abi, functionName: "allowance", args: [userAddress, d.engine] }),
+        pc.readContract({ address: d.usdg, abi: erc20Abi, functionName: "allowance", args: [userAddress, d.vault] }),
+        pc.readContract({ ...vault, functionName: "balanceOf", args: [userAddress] }),
+        pc.readContract({ ...vault, functionName: "maxWithdraw", args: [userAddress] }),
+        pc.readContract({ ...vault, functionName: "maxDeposit", args: [userAddress] }),
+        Promise.all(
+          series.map((s) =>
+            pc.readContract({ address: s.turbo, abi: erc20Abi, functionName: "balanceOf", args: [userAddress] }),
+          ),
         ),
-      ),
-      holdingsOf(userAddress, false),
-    ]);
+        holdingsOf(userAddress, false),
+      ]);
     const vaultAssets =
       vaultShares > 0n ? await pc.readContract({ ...vault, functionName: "convertToAssets", args: [vaultShares] }) : 0n;
     user = {
@@ -220,6 +249,7 @@ export async function readState(pc: PublicClient, d: Deployment, userAddress: Ad
       vaultShares,
       vaultAssets,
       maxWithdraw,
+      maxDeposit,
       holdings,
     };
   }
@@ -251,6 +281,9 @@ export async function readState(pc: PublicClient, d: Deployment, userAddress: Ad
       availableToLend,
       insuranceFund,
       sharePrice: Number(oneShare) / 1e6,
+      maxUtilizationBps: Number(maxUtilizationBps),
+      depositCap,
+      depositsPaused,
     },
     user,
     guard: {
@@ -267,6 +300,7 @@ export async function readState(pc: PublicClient, d: Deployment, userAddress: Ad
       usdg: guardUsdg,
       holdings: guardHoldings,
     },
+    admin: { owner, pendingOwner },
   };
 }
 

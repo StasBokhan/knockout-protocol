@@ -92,6 +92,9 @@ contract TurboEngine is ITurboEngine, Ownable2Step, ReentrancyGuard {
     IPriceFeed public priceFeed;
     ISwapAdapter public swapAdapter;
     address public guardian;
+    /// @notice Bot key that keeps the ladder listed: it may create series and retire them, nothing else.
+    ///         Lets the owner stay a cold wallet while listing runs unattended.
+    address public keeper;
     MarketHours public marketHours;
 
     uint16 public mintFeeBps = 10;
@@ -121,6 +124,7 @@ contract TurboEngine is ITurboEngine, Ownable2Step, ReentrancyGuard {
     event PriceFeedSet(address indexed priceFeed);
     event SwapAdapterSet(address indexed swapAdapter);
     event GuardianSet(address indexed guardian);
+    event KeeperSet(address indexed keeper);
     event SeriesActiveSet(uint256 indexed seriesId, bool active);
     event MintExecuted(
         uint256 indexed seriesId, uint256 units, uint256 cost, uint256 borrowed, uint256 fee, uint256 refund
@@ -192,11 +196,12 @@ contract TurboEngine is ITurboEngine, Ownable2Step, ReentrancyGuard {
 
     // ===================================================================== admin
 
+    /// @notice Lists a series. Owner or keeper; the checks below bound what a leaked keeper key could list.
     function createSeries(address underlying, uint256 financingLevel, uint256 barrier, uint256 financingRate)
         external
-        onlyOwner
         returns (uint256 seriesId)
     {
+        if (msg.sender != keeper) _checkOwner();
         Market storage m = _markets[underlying];
         if (!m.enabled) revert MarketNotEnabled(underlying);
         if (financingLevel == 0 || barrier <= financingLevel || financingRate > MAX_FINANCING_RATE) {
@@ -222,7 +227,9 @@ contract TurboEngine is ITurboEngine, Ownable2Step, ReentrancyGuard {
         emit SeriesCreated(seriesId, turbo, underlying, true);
     }
 
-    function setActive(uint256 seriesId, bool active) external onlyOwner {
+    /// @notice Opens or closes a series for new positions; holders can always redeem. The keeper may only close.
+    function setActive(uint256 seriesId, bool active) external {
+        if (active || msg.sender != keeper) _checkOwner();
         SeriesState storage s = _get(seriesId);
         if (s.knockedOut) revert SeriesKnockedOut(seriesId);
         s.active = active;
@@ -305,6 +312,11 @@ contract TurboEngine is ITurboEngine, Ownable2Step, ReentrancyGuard {
     function setGuardian(address guardian_) external onlyOwner {
         guardian = guardian_;
         emit GuardianSet(guardian_);
+    }
+
+    function setKeeper(address keeper_) external onlyOwner {
+        keeper = keeper_;
+        emit KeeperSet(keeper_);
     }
 
     function withdrawTreasury(address to, uint256 amount) external onlyOwner {

@@ -8,7 +8,7 @@
 #   TESTNET_RPC_URL         default https://rpc.testnet.chain.robinhood.com
 #   MAINNET_RPC_URL         where the live SPY price comes from (default https://rpc.mainnet.chain.robinhood.com)
 #   TESTNET_KEEPER_ADDRESS  who may relay prices (default: the deployer)
-#   VERIFY=1                verify every contract on the testnet explorer (scripts/verify-testnet.mjs)
+#   VERIFY=1                verify every contract on the testnet explorer (scripts/verify-contracts.mjs)
 #   DEPLOYMENT_OUT          where to write the addresses (default contracts/deployments/testnet.json)
 #   FORGE_ARGS              extra flags for forge script, e.g. "--gas-estimate-multiplier 200"
 set -euo pipefail
@@ -57,5 +57,5 @@ node -e "const d=require(require('path').resolve('$DEPLOYMENT_OUT')); for (const
 
 if [ "${VERIFY:-0}" = "1" ]; then
   echo "==> verifying on the explorer"
-  node "$ROOT/scripts/verify-testnet.mjs"
+  node "$ROOT/scripts/verify-contracts.mjs" testnet
 fi

@@ -5,6 +5,7 @@ contracts/broadcast/
 contracts/lib/
 contracts/deployments/*.json
 !contracts/deployments/testnet.json
+!contracts/deployments/mainnet.json
 
 # Node
 node_modules/
@@ -18,3 +19,4 @@ app/public/deployment.json
 *.env
 !.env.example
 app/dist-testnet/
+app/dist-mainnet/
