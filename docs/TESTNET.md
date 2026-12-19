@@ -36,21 +36,39 @@ The market is open around the clock on testnet: outside the 24/5 session the las
 
 1. Add Robinhood Chain testnet to your wallet; the app offers to add it when you connect.
 2. Get testnet ETH for gas: https://faucet.testnet.chain.robinhood.com
-3. Open the app, connect, and press **Get 10,000 test USDG**.
+3. Open the app and follow **Start on testnet**: connect, get gas, press **Get 10,000 test USDG**.
 4. Buy a turbo, watch it on the knock-out ladder, change its leverage, sell it. The Earn tab is the LP vault; the Agents tab shows the demo agent's account.
 
 ## Let Claude trade on testnet
 
-The deployment includes a demo AgentGuard (250 USDG per trade, 600 per day, up to 10x). Point the MCP server at it:
+The deployment includes a demo AgentGuard (250 USDG per trade, 600 per day, up to 10x). The MCP server runs on your computer and lets Claude Desktop or Claude Code trade through it.
 
-```bash
-claude mcp add knockout-testnet \
-  --env DEPLOYMENT_FILE=$PWD/contracts/deployments/testnet.json \
-  --env AGENT_PRIVATE_KEY=<the demo agent's testnet key> \
-  -- node $PWD/mcp-server/dist/index.js
-```
+1. Install Node.js 20 or newer, then get the project and build the MCP server:
 
-The RPC defaults to the public testnet endpoint for chain 46630. To give your own agent its own account, create a guard with `AgentGuardFactory.createGuard(engine)`, allow SPY, set a policy for the agent's address and send it test USDG; then set `GUARD_ADDRESS` instead of using the demo guard.
+   ```bash
+   git clone https://github.com/StasBokhan/knockout-protocol
+   cd knockout-protocol/mcp-server && npm install && npm run build
+   ```
+
+2. **Claude Desktop:** Settings → Developer → Edit Config, and add (use the full path to your copy):
+
+   ```json
+   {
+     "mcpServers": {
+       "knockout-testnet": {
+         "command": "node",
+         "args": ["/full/path/to/knockout-protocol/mcp-server/dist/index.js"],
+         "env": { "KNOCKOUT_NETWORK": "testnet", "AGENT_PRIVATE_KEY": "<the demo agent's testnet key>" }
+       }
+     }
+   }
+   ```
+
+   **Claude Code:** `claude mcp add knockout-testnet --env KNOCKOUT_NETWORK=testnet --env AGENT_PRIVATE_KEY=<key> -- node $PWD/dist/index.js`
+
+3. Restart Claude and ask: *"What are my limits? Show me the SPY turbos."*
+
+`KNOCKOUT_NETWORK=testnet` reads the addresses from `contracts/deployments/testnet.json` and uses the public testnet RPC. To give your own agent its own account, create a guard with `AgentGuardFactory.createGuard(engine)`, allow SPY, set a policy for the agent's address and send it test USDG; then set `GUARD_ADDRESS`.
 
 ## Operations
 
