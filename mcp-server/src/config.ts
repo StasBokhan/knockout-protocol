@@ -1,0 +1,47 @@
+import { readFileSync } from "node:fs";
+import { z } from "zod";
+
+const address = z.string().regex(/^0x[0-9a-fA-F]{40}$/, "must be a 0x-prefixed 20-byte address");
+const privateKey = z.string().regex(/^0x[0-9a-fA-F]{64}$/, "must be a 0x-prefixed 32-byte private key");
+
+const schema = z.object({
+  rpcUrl: z.string().min(1),
+  chainId: z.coerce.number().int().positive(),
+  engine: address,
+  guard: address,
+  agentPrivateKey: privateKey.optional(),
+  agentAddress: address.optional(),
+});
+
+export type Config = z.infer<typeof schema>;
+
+/**
+ * Reads configuration from the environment.
+ *
+ *   RPC_URL            JSON-RPC endpoint (default http://127.0.0.1:8545)
+ *   CHAIN_ID           4663 = Robinhood Chain, 46630 = testnet, 31337 = Anvil (default)
+ *   ENGINE_ADDRESS     turbo engine
+ *   GUARD_ADDRESS      AgentGuard that holds the funds and enforces the limits
+ *   AGENT_PRIVATE_KEY  the agent's session key (omit for read-only mode)
+ *   AGENT_ADDRESS      agent address for read-only mode
+ *   DEPLOYMENT_FILE    optional JSON with { engine, guard, chainId } (e.g. contracts/deployments/local.json)
+ */
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
+  let fromFile: { engine?: string; guard?: string; chainId?: number } = {};
+  if (env.DEPLOYMENT_FILE) {
+    fromFile = JSON.parse(readFileSync(env.DEPLOYMENT_FILE, "utf8"));
+  }
+  const result = schema.safeParse({
+    rpcUrl: env.RPC_URL ?? "http://127.0.0.1:8545",
+    chainId: env.CHAIN_ID ?? fromFile.chainId ?? 31337,
+    engine: env.ENGINE_ADDRESS ?? fromFile.engine,
+    guard: env.GUARD_ADDRESS ?? fromFile.guard,
+    agentPrivateKey: env.AGENT_PRIVATE_KEY || undefined,
+    agentAddress: env.AGENT_ADDRESS || undefined,
+  });
+  if (!result.success) {
+    const issues = result.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ");
+    throw new Error(`Invalid configuration: ${issues}`);
+  }
+  return result.data;
+}
