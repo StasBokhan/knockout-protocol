@@ -4,12 +4,16 @@ pragma solidity ^0.8.24;
 import {Script, console2} from "forge-std/Script.sol";
 import {AgentGuard} from "../src/AgentGuard.sol";
 import {AgentGuardFactory} from "../src/AgentGuardFactory.sol";
-import {MockTurboEngine} from "../src/mocks/MockTurboEngine.sol";
+import {ITurboEngine} from "../src/interfaces/ITurboEngine.sol";
+import {TurboEngine, ILendingVault} from "../src/core/TurboEngine.sol";
+import {LPVault, ILendingEngine} from "../src/core/LPVault.sol";
 import {MockOracle} from "../src/mocks/MockOracle.sol";
+import {MockSwapAdapter} from "../src/mocks/MockSwapAdapter.sol";
 import {MockUSDG, MockStockToken} from "../src/mocks/MockTokens.sol";
 
-/// @notice Local demo world on Anvil: mock USDG, SPY, NVDA, a mock turbo engine with four series,
-///         and one AgentGuard whose agent may trade up to 50 USDG per trade / 100 USDG per day at <= 5x.
+/// @notice Local demo world on Anvil with the real core: LP vault + physically backed TurboEngine, on mock
+///         USDG/SPY/NVDA, a mock oracle and a mock DEX that fills at the oracle price plus 30 bps.
+///         One AgentGuard lets its agent trade up to 50 USDG per trade / 100 USDG per day at <= 5x.
 /// @dev forge script script/DeployLocal.s.sol --rpc-url local --broadcast
 contract DeployLocal is Script {
     // Anvil default accounts #0 (owner/deployer) and #1 (agent). Local use only.
@@ -29,17 +33,28 @@ contract DeployLocal is Script {
         MockStockToken nvda = new MockStockToken("NVIDIA (mock)", "NVDA");
         oracle.setPrice(address(spy), 600e18);
         oracle.setPrice(address(nvda), 180e18);
+        MockSwapAdapter dex = new MockSwapAdapter(oracle, address(usdg), 30);
 
-        MockTurboEngine engine = new MockTurboEngine(usdg, oracle);
-        engine.createSeries(address(spy), true, 1e18, 400e18, 420e18, 0.07e18); // 0: SPY long 3x
-        engine.createSeries(address(spy), true, 1e18, 480e18, 504e18, 0.07e18); // 1: SPY long 5x
-        engine.createSeries(address(nvda), true, 1e18, 120e18, 126e18, 0.07e18); // 2: NVDA long 3x
-        engine.createSeries(address(nvda), true, 1e18, 162e18, 170.1e18, 0.07e18); // 3: NVDA long 10x
-        engine.createSeries(address(spy), false, 1e18, 800e18, 760e18, 0.07e18); // 4: SPY short 3x
-        usdg.mint(address(engine), 1_000_000e6);
+        LPVault vault = new LPVault(usdg, owner, type(uint256).max, 9_000);
+        TurboEngine engine = new TurboEngine(usdg, ILendingVault(address(vault)), oracle, dex, owner);
+        vault.setEngine(ILendingEngine(address(engine)));
+        engine.setMarketHours(0, 0, true); // local demo: no weekend closure
+        // staleness 1 day, expected cost 30 bps, fill band 1%, knock-out band 3%, open interest cap
+        engine.setMarket(address(spy), 1 days, 30, 100, 300, 1_000_000e18);
+        engine.setMarket(address(nvda), 1 days, 30, 100, 300, 1_000_000e18);
+
+        engine.createSeries(address(spy), 400e18, 420e18, 0.07e18); // 0: SPY 3x
+        engine.createSeries(address(spy), 480e18, 504e18, 0.07e18); // 1: SPY 5x
+        engine.createSeries(address(nvda), 120e18, 126e18, 0.07e18); // 2: NVDA 3x
+        engine.createSeries(address(nvda), 162e18, 170.1e18, 0.07e18); // 3: NVDA 10x
+        engine.createSeries(address(spy), 540e18, 567e18, 0.07e18); // 4: SPY 10x
+
+        usdg.mint(owner, 1_000_000e6);
+        usdg.approve(address(vault), 1_000_000e6);
+        vault.deposit(1_000_000e6, owner);
 
         AgentGuardFactory factory = new AgentGuardFactory();
-        AgentGuard guard = factory.createGuard(engine);
+        AgentGuard guard = factory.createGuard(ITurboEngine(address(engine)));
         guard.setUnderlyingAllowed(address(spy), true);
         guard.setUnderlyingAllowed(address(nvda), true);
         guard.setAgent(
@@ -65,12 +80,15 @@ contract DeployLocal is Script {
         vm.serializeAddress(key, "oracle", address(oracle));
         vm.serializeAddress(key, "spy", address(spy));
         vm.serializeAddress(key, "nvda", address(nvda));
+        vm.serializeAddress(key, "swapAdapter", address(dex));
+        vm.serializeAddress(key, "vault", address(vault));
         vm.serializeAddress(key, "engine", address(engine));
         vm.serializeAddress(key, "factory", address(factory));
         string memory json = vm.serializeAddress(key, "guard", address(guard));
         vm.writeJson(json, "./deployments/local.json");
 
         console2.log("engine", address(engine));
+        console2.log("vault ", address(vault));
         console2.log("guard ", address(guard));
     }
 }

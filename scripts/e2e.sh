@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Starts a local Anvil node, deploys the demo world (mock USDG/SPY/NVDA, mock turbo engine,
+# Starts a local Anvil node, deploys the demo world (LP vault + TurboEngine on mock USDG/SPY/NVDA,
 # one AgentGuard), then drives every MCP tool through a real MCP client.
 set -euo pipefail
 

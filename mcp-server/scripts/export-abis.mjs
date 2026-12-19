@@ -10,8 +10,25 @@ const read = (file, name) => JSON.parse(readFileSync(join(out, file, `${name}.js
 
 const agentGuard = read("AgentGuard.sol", "AgentGuard");
 const turboEngine = read("ITurboEngine.sol", "ITurboEngine");
-// Reference engine errors, so reverts from the engine decode into readable messages.
-const engineErrors = read("MockTurboEngine.sol", "MockTurboEngine").filter((item) => item.type === "error");
+// Errors that can bubble up from an engine call (engine, LP vault, DEX adapters, price feed, reference mock),
+// so reverts decode into readable messages. Deduplicated by signature.
+const errorSources = [
+  ["TurboEngine.sol", "TurboEngine"],
+  ["LPVault.sol", "LPVault"],
+  ["UniswapV4Adapter.sol", "UniswapV4Adapter"],
+  ["MockSwapAdapter.sol", "MockSwapAdapter"],
+  ["ChainlinkPriceFeed.sol", "ChainlinkPriceFeed"],
+  ["MockTurboEngine.sol", "MockTurboEngine"],
+];
+const seen = new Set();
+const engineErrors = errorSources
+  .flatMap(([file, name]) => read(file, name).filter((item) => item.type === "error"))
+  .filter((e) => {
+    const sig = `${e.name}(${e.inputs.map((i) => i.type).join(",")})`;
+    if (seen.has(sig)) return false;
+    seen.add(sig);
+    return true;
+  });
 const mockOracle = read("MockOracle.sol", "MockOracle");
 
 const body = [
