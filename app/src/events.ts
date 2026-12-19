@@ -45,7 +45,9 @@ type GuardLog = {
   leverage?: number;
 };
 
-const MAX_LOG_RANGE = 9_000n;
+// Robinhood Chain makes several blocks a second; its public RPCs accept wide log ranges, others may not.
+const INITIAL_LOG_RANGE = 2_000_000n;
+const MIN_LOG_RANGE = 1_000n;
 
 const order = (a: { block: bigint; logIndex: number }, b: { block: bigint; logIndex: number }) =>
   a.block === b.block ? a.logIndex - b.logIndex : a.block < b.block ? -1 : 1;
@@ -53,6 +55,7 @@ const order = (a: { block: bigint; logIndex: number }, b: { block: bigint; logIn
 /** Incrementally collects engine and guard events from the deploy block on, for the activity feed and cost basis. */
 export class EventStore {
   private next: bigint;
+  private logRange = INITIAL_LOG_RANGE;
   private mints: MintLog[] = [];
   private redeems: RedeemLog[] = [];
   private knocks: KnockLog[] = [];
@@ -64,11 +67,16 @@ export class EventStore {
     this.next = BigInt(d.deployBlock);
   }
 
-  /** Public RPCs cap the block range of a log query, so history is read in chunks. */
+  /** RPCs cap the block range of a log query differently, so history is read in chunks that shrink when refused. */
   async sync(pc: PublicClient, toBlock: bigint): Promise<void> {
     while (this.next <= toBlock) {
-      const end = this.next + MAX_LOG_RANGE - 1n < toBlock ? this.next + MAX_LOG_RANGE - 1n : toBlock;
-      await this.syncRange(pc, end);
+      const end = this.next + this.logRange - 1n < toBlock ? this.next + this.logRange - 1n : toBlock;
+      try {
+        await this.syncRange(pc, end);
+      } catch (e) {
+        if (this.logRange <= MIN_LOG_RANGE) throw e;
+        this.logRange = this.logRange / 4n > MIN_LOG_RANGE ? this.logRange / 4n : MIN_LOG_RANGE;
+      }
     }
   }
 

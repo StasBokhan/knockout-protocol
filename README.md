@@ -14,7 +14,9 @@ A turbo is a leveraged position packaged as an ERC-20. There are no margin calls
 | `mcp-server/` | MCP server so Claude, ChatGPT, Cursor or any MCP client can quote, open and close turbos through a guard | done, tested |
 | `keeper/` | Keeper bot: knocks out series whose barrier was touched, and can relist leverage levels as the issuer | done, tested |
 | `app/` | dApp: trade turbos on a live knock-out ladder, deposit into the LP vault, watch the agent trade | done, browser-tested on the fork |
-| Robinhood Chain testnet | Public deployment with the production contracts, a relayed mainnet SPY price and a keeper on GitHub Actions | see [`docs/TESTNET.md`](docs/TESTNET.md) |
+| Robinhood Chain testnet | Public deployment with the production contracts, a relayed mainnet SPY price and a keeper on GitHub Actions | live, verified, see [`docs/TESTNET.md`](docs/TESTNET.md) |
+
+**Try it on Robinhood Chain testnet:** https://stasbokhan.github.io/knockout-protocol/ (test tokens, live SPY price relayed from Chainlink on mainnet). Engine [`0xD2C4…3083`](https://explorer.testnet.chain.robinhood.com/address/0xD2C4aFb034a0537ef5c021EA9b27C986c7Fb3083), all addresses in [`docs/TESTNET.md`](docs/TESTNET.md).
 
 ## How it works
 

@@ -4,7 +4,20 @@ A public deployment anyone can use with a browser wallet, and that AI agents can
 
 - **App:** https://stasbokhan.github.io/knockout-protocol/
 - **Network:** Robinhood Chain testnet, chain id 46630, RPC `https://rpc.testnet.chain.robinhood.com`, explorer https://explorer.testnet.chain.robinhood.com
-- **Addresses:** [`contracts/deployments/testnet.json`](../contracts/deployments/testnet.json)
+- **Addresses:** [`contracts/deployments/testnet.json`](../contracts/deployments/testnet.json), all verified on the explorer
+
+| Contract | Address |
+| --- | --- |
+| TurboEngine | [`0xD2C4aFb034a0537ef5c021EA9b27C986c7Fb3083`](https://explorer.testnet.chain.robinhood.com/address/0xD2C4aFb034a0537ef5c021EA9b27C986c7Fb3083) |
+| LPVault | [`0xD452Be18e5F35208b95E913fea29beaF075879Ed`](https://explorer.testnet.chain.robinhood.com/address/0xD452Be18e5F35208b95E913fea29beaF075879Ed) |
+| AgentGuard (demo agent) | [`0x5BE8a1ca90cF9E0D208F9a8B5974af37275BA6da`](https://explorer.testnet.chain.robinhood.com/address/0x5BE8a1ca90cF9E0D208F9a8B5974af37275BA6da) |
+| AgentGuardFactory | [`0x377814288b1301abAD4365b6Ce32359BeaAFc45b`](https://explorer.testnet.chain.robinhood.com/address/0x377814288b1301abAD4365b6Ce32359BeaAFc45b) |
+| RelayPriceFeed | [`0x5499995e41E6bfBEF85973d16BA6F42234E13C6f`](https://explorer.testnet.chain.robinhood.com/address/0x5499995e41E6bfBEF85973d16BA6F42234E13C6f) |
+| Test USDG | [`0xb76f82af6e365A927c4b8FF710c4ae0C6258C21C`](https://explorer.testnet.chain.robinhood.com/address/0xb76f82af6e365A927c4b8FF710c4ae0C6258C21C) |
+| Test SPY | [`0x85CA79272FbeDb42B9AA755890228c6Ab3a5B364`](https://explorer.testnet.chain.robinhood.com/address/0x85CA79272FbeDb42B9AA755890228c6Ab3a5B364) |
+| Test DEX | [`0x12E3720Fb405b50368cc66f7b521c82551b72795`](https://explorer.testnet.chain.robinhood.com/address/0x12E3720Fb405b50368cc66f7b521c82551b72795) |
+
+Deployed on 2026-12-19 at block 166,878,384 with SPY at $728.86 (Chainlink's mainnet round of 2026-12-18 16:13 UTC), for about 0.0002 testnet ETH of gas.
 
 ## What is real and what is a stand-in
 

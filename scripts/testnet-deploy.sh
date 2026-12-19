@@ -8,7 +8,7 @@
 #   TESTNET_RPC_URL         default https://rpc.testnet.chain.robinhood.com
 #   MAINNET_RPC_URL         where the live SPY price comes from (default https://rpc.mainnet.chain.robinhood.com)
 #   TESTNET_KEEPER_ADDRESS  who may relay prices (default: the deployer)
-#   VERIFY=1                verify the contracts on the testnet explorer (Blockscout)
+#   VERIFY=1                verify every contract on the testnet explorer (scripts/verify-testnet.mjs)
 #   DEPLOYMENT_OUT          where to write the addresses (default contracts/deployments/testnet.json)
 #   FORGE_ARGS              extra flags for forge script, e.g. "--gas-estimate-multiplier 200"
 set -euo pipefail
@@ -17,7 +17,6 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TESTNET_RPC="${TESTNET_RPC_URL:-https://rpc.testnet.chain.robinhood.com}"
 MAINNET_RPC="${MAINNET_RPC_URL:-https://rpc.mainnet.chain.robinhood.com}"
 FEED=0x319724394D3A0e3669269846abE664Cd621f9f6A # Chainlink RHSPY/USD on Robinhood Chain mainnet
-EXPLORER_API="${EXPLORER_API:-https://explorer.testnet.chain.robinhood.com/api/}"
 
 : "${TESTNET_DEPLOYER_PK:?set TESTNET_DEPLOYER_PK (a testnet-only key with some testnet ETH)}"
 : "${TESTNET_AGENT_ADDRESS:?set TESTNET_AGENT_ADDRESS (address of the demo agent key)}"
@@ -48,16 +47,15 @@ export TESTNET_DEPLOYER_PK TESTNET_AGENT_ADDRESS SPY_PRICE SPY_PRICE_AT
 export TESTNET_KEEPER_ADDRESS="${TESTNET_KEEPER_ADDRESS:-$deployer}"
 export DEPLOYMENT_OUT="${DEPLOYMENT_OUT:-./deployments/testnet.json}"
 
-verify=()
-if [ "${VERIFY:-0}" = "1" ]; then
-  verify=(--verify --verifier blockscout --verifier-url "$EXPLORER_API")
-fi
-
 echo "==> deploying"
 cd "$ROOT/contracts"
 # shellcheck disable=SC2086 # FORGE_ARGS is a list of flags
-forge script script/testnet/DeployTestnet.s.sol --rpc-url "$TESTNET_RPC" --broadcast --slow \
-  "${verify[@]}" ${FORGE_ARGS:-}
+forge script script/testnet/DeployTestnet.s.sol --rpc-url "$TESTNET_RPC" --broadcast --slow ${FORGE_ARGS:-}
 
 echo "==> done: $(cd "$ROOT/contracts" && realpath "$DEPLOYMENT_OUT")"
 node -e "const d=require(require('path').resolve('$DEPLOYMENT_OUT')); for (const k of ['engine','vault','guard','oracle','usdg','spy']) console.log('    ' + k.padEnd(7) + d[k])"
+
+if [ "${VERIFY:-0}" = "1" ]; then
+  echo "==> verifying on the explorer"
+  node "$ROOT/scripts/verify-testnet.mjs"
+fi
