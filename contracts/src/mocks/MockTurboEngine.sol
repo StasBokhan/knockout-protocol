@@ -136,6 +136,14 @@ contract MockTurboEngine is ITurboEngine, Ownable, ReentrancyGuard {
         return _spot(_get(seriesId));
     }
 
+    function canMint(uint256 seriesId) external view returns (bool ok, string memory reason) {
+        SeriesState storage s = _get(seriesId);
+        (, uint256 b) = _levels(s);
+        if (s.knockedOut || _touched(s, _spot(s), b)) return (false, "series is knocked out");
+        if (!s.active) return (false, "series is inactive");
+        return (true, "");
+    }
+
     function quoteMint(uint256 seriesId, uint256 usdgIn)
         public
         view

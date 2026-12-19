@@ -187,7 +187,8 @@ contract AgentGuardTest is BaseTest {
 
         vm.prank(agent);
         vm.expectRevert();
-        turbo.transferFrom(address(guard), agent, bal);
+        bool moved = turbo.transferFrom(address(guard), agent, bal);
+        moved; // unreachable: the call reverts
     }
 
     function test_OwnerWithdrawsEverything() public {
