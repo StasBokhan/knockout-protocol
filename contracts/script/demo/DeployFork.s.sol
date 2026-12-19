@@ -80,8 +80,8 @@ contract DeployFork is Script {
         d.engine = new TurboEngine(IERC20(RH.USDG), ILendingVault(address(d.vault)), d.market, d.dex, owner);
         d.vault.setEngine(ILendingEngine(address(d.engine)));
         d.engine.setMarketHours(0, 0, true); // demo: trade even while the US market is closed
-        // staleness 7 days (the fork's last Chainlink round can be a weekend old), cost 1%, bands 1.5% / 4%
-        d.engine.setMarket(RH.SPY, 7 days, 100, 150, 400, 500e18);
+        // staleness 7 days (the fork's last Chainlink round can be a weekend old), expected cost 0.7% (pool fee 0.35% plus impact), bands 1.5% / 4%
+        d.engine.setMarket(RH.SPY, 7 days, 70, 150, 400, 500e18);
 
         require(IERC20(RH.USDG).transfer(address(d.market), MARKET_USDG), "fund market usdg");
         require(IERC20(RH.SPY).transfer(address(d.market), MARKET_SPY), "fund market spy");

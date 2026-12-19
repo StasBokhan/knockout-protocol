@@ -1,0 +1,296 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { Chain, PublicClient } from "viem";
+import { buyTurbo, depositToVault, sellTurbo, withdrawFromVault } from "./actions";
+import {
+  browserWallet,
+  demoWallet,
+  isLocalNode,
+  loadDeployment,
+  makeChain,
+  makePublicClient,
+  networkName,
+  type Deployment,
+  type Wallet,
+} from "./chain";
+import { AgentsPage, ActivityFeed } from "./components/AgentsPage";
+import { EarnPage } from "./components/EarnPage";
+import { Holdings } from "./components/Holdings";
+import { Ladder } from "./components/Ladder";
+import { SeriesTable } from "./components/SeriesTable";
+import { TradePanel } from "./components/TradePanel";
+import { explain } from "./errors";
+import { EventStore } from "./events";
+import { ago, shortAddress, turbos, usd, usdg } from "./format";
+import { readState, type Holding, type ProtocolState } from "./protocol";
+
+type Boot = { d: Deployment; chain: Chain; pc: PublicClient };
+type Toast = { id: number; text: string; tone: "info" | "ok" | "error" };
+type Tab = "trade" | "earn" | "agents";
+
+export default function App() {
+  const [boot, setBoot] = useState<Boot | null>(null);
+  const [bootError, setBootError] = useState(false);
+  useEffect(() => {
+    loadDeployment()
+      .then((d) => {
+        const chain = makeChain(d);
+        setBoot({ d, chain, pc: makePublicClient(chain) });
+      })
+      .catch(() => setBootError(true));
+  }, []);
+
+  if (bootError) return <SetupHelp />;
+  if (!boot) return <p className="loading">Loading the deployment…</p>;
+  return <Desk {...boot} />;
+}
+
+function SetupHelp() {
+  return (
+    <main className="setup">
+      <h1>Knockout</h1>
+      <p>No deployment found. Start the fork demo first:</p>
+      <pre>scripts/fork-demo.sh</pre>
+      <p>It deploys the protocol on a local fork of Robinhood Chain and writes the addresses this app reads.</p>
+    </main>
+  );
+}
+
+function useToasts() {
+  const [toasts, setToasts] = useState<Toast[]>([]);
+  const next = useRef(1);
+  const push = useCallback((text: string, tone: Toast["tone"] = "info") => {
+    const id = next.current++;
+    setToasts((t) => [...t.filter((x) => x.tone === "error"), { id, text, tone }].slice(-4));
+    if (tone !== "error") setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 6_000);
+  }, []);
+  const dismiss = useCallback((id: number) => setToasts((t) => t.filter((x) => x.id !== id)), []);
+  return { toasts, push, dismiss };
+}
+
+function Desk({ d, chain, pc }: Boot) {
+  const [tab, setTab] = useState<Tab>("trade");
+  const [wallet, setWallet] = useState<Wallet | null>(() => (isLocalNode ? demoWallet(chain) : null));
+  const [state, setState] = useState<ProtocolState | null>(null);
+  const [readError, setReadError] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [noticeOpen, setNoticeOpen] = useState(true);
+  const [refreshKey, setRefreshKey] = useState(0);
+  const store = useMemo(() => new EventStore(d), [d]);
+  const targetLeverage = useRef(10); // the leverage the trader picked; kept when a series is knocked out
+  const { toasts, push, dismiss } = useToasts();
+  const refresh = useCallback(() => setRefreshKey((k) => k + 1), []);
+
+  useEffect(() => {
+    let stopped = false;
+    const run = async () => {
+      while (!stopped) {
+        try {
+          const s = await readState(pc, d, wallet?.address ?? null);
+          await store.sync(pc, s.blockNumber);
+          if (!stopped) {
+            setState(s);
+            setReadError(null);
+          }
+        } catch (e) {
+          if (!stopped) setReadError(explain(e));
+        }
+        await new Promise((r) => setTimeout(r, 2_000));
+      }
+    };
+    run();
+    return () => {
+      stopped = true;
+    };
+  }, [pc, d, wallet, store, refreshKey]);
+
+  // Keep a live series selected: at start the one closest to 10x, after a knock-out its closest replacement.
+  useEffect(() => {
+    if (!state) return;
+    const current = state.series.find((s) => s.id === selectedId);
+    if (current && !current.settled) return;
+    const live = state.series.filter((s) => !s.settled && !s.knockedOut && s.active);
+    if (live.length === 0) return;
+    const distance = (s: (typeof live)[number]) => Math.abs(Math.log(s.leverage / targetLeverage.current));
+    setSelectedId(live.reduce((best, s) => (distance(s) < distance(best) ? s : best)).id);
+  }, [state, selectedId]);
+
+  const select = (id: number) => {
+    const s = state?.series.find((x) => x.id === id);
+    if (!s || s.settled) return;
+    targetLeverage.current = s.leverage;
+    setSelectedId(id);
+  };
+
+  const run = async (work: () => Promise<string>) => {
+    setBusy(true);
+    try {
+      push(await work(), "ok");
+    } catch (e) {
+      push(explain(e), "error");
+    } finally {
+      setBusy(false);
+      refresh();
+    }
+  };
+
+  const onBuy = (seriesId: number, usdgIn: bigint, quotedTurbos: bigint) =>
+    run(async () => {
+      if (!wallet) throw new Error("Connect a wallet first.");
+      const r = await buyTurbo(pc, wallet, d, seriesId, usdgIn, quotedTurbos, (t) => push(t));
+      const sym = state?.series.find((s) => s.id === seriesId)?.symbol ?? "turbos";
+      const refund = usdgIn - r.paid;
+      return `Bought ${turbos(r.turbos)} ${sym} for ${usdg(r.paid)} USDG${refund > 0n ? `, ${usdg(refund)} USDG refunded` : ""}.`;
+    });
+
+  const onSell = (h: Holding) =>
+    run(async () => {
+      if (!wallet) throw new Error("Connect a wallet first.");
+      const r = await sellTurbo(pc, wallet, d, h.series.id, h.turbos, 200, (t) => push(t));
+      return h.series.knockedOut
+        ? `Collected ${usdg(r.received)} USDG from ${h.series.symbol}.`
+        : `Sold ${turbos(h.turbos)} ${h.series.symbol} for ${usdg(r.received)} USDG.`;
+    });
+
+  const onDeposit = (amount: bigint) =>
+    run(async () => {
+      if (!wallet) throw new Error("Connect a wallet first.");
+      await depositToVault(pc, wallet, d, amount, (t) => push(t));
+      return `Deposited ${usdg(amount)} USDG.`;
+    });
+
+  const onWithdraw = (amount: bigint) =>
+    run(async () => {
+      if (!wallet) throw new Error("Connect a wallet first.");
+      await withdrawFromVault(pc, wallet, d, amount, (t) => push(t));
+      return `Withdrew ${usdg(amount)} USDG.`;
+    });
+
+  const chooseWallet = async (kind: string) => {
+    if (kind === "demo") return setWallet(demoWallet(chain));
+    if (kind === "none") return setWallet(null);
+    try {
+      setWallet(await browserWallet(chain));
+    } catch (e) {
+      push(explain(e), "error");
+    }
+  };
+
+  const selected = state?.series.find((s) => s.id === selectedId) ?? null;
+  const activity = state ? store.activity(wallet?.address ?? null) : [];
+  const costs = wallet ? store.costBasis(wallet.address) : undefined;
+
+  return (
+    <div className="desk">
+      <header className="masthead">
+        <span className="wordmark">Knockout</span>
+        <nav aria-label="Sections">
+          {(["trade", "earn", "agents"] as const).map((t) => (
+            <button key={t} type="button" aria-current={tab === t ? "page" : undefined} onClick={() => setTab(t)}>
+              {t === "trade" ? "Trade" : t === "earn" ? "Earn" : "Agents"}
+            </button>
+          ))}
+        </nav>
+        <span className="network">{networkName(d)}</span>
+        <div className="account">
+          <select aria-label="Account" value={wallet?.kind ?? "none"} onChange={(e) => chooseWallet(e.target.value)}>
+            {isLocalNode && <option value="demo">Demo trader</option>}
+            <option value="browser">Browser wallet</option>
+            <option value="none">Not connected</option>
+          </select>
+          {wallet && state?.user && (
+            <span className="account-balance">
+              <span className="addr">{shortAddress(wallet.address)}</span> {usdg(state.user.usdg)} USDG
+            </span>
+          )}
+        </div>
+      </header>
+
+      {noticeOpen && (
+        <div className="notice-bar" role="note">
+          <p>
+            Stock Tokens are not available to US persons and are restricted in other countries, including Canada, the
+            UK and Switzerland. {isLocalNode ? "This is a local fork for demonstration. " : ""}The contracts are not audited.
+          </p>
+          <button type="button" onClick={() => setNoticeOpen(false)}>
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {readError && <p className="read-error">Cannot read the chain: {readError}</p>}
+
+      {!state ? (
+        <p className="loading">Reading the chain…</p>
+      ) : tab === "trade" ? (
+        <main className="trade">
+          <div className="quote-line">
+            <span className="ticker">{state.market.symbol}</span>
+            <span className="spot">{usd(state.market.spot)}</span>
+            <span className="quote-meta">
+              <span>Oracle price, updated {ago(state.timestamp - state.market.updatedAt)}</span>
+              <span className={`status ${state.market.open && !state.market.paused ? "live" : "out"}`}>
+                {state.market.paused ? "Trading paused" : state.market.open ? "Market open" : "Market closed"}
+              </span>
+            </span>
+          </div>
+          <div className="trade-grid">
+            <div className="ladder-col">
+              <Ladder
+                spot={state.market.spot}
+                symbol={state.market.symbol}
+                series={state.series}
+                selectedId={selectedId}
+                onSelect={select}
+              />
+            </div>
+            <div className="book-col">
+              <SeriesTable series={state.series} selectedId={selectedId} onSelect={select} />
+              <Holdings
+                title="Your positions"
+                holdings={state.user?.holdings ?? []}
+                costs={costs}
+                empty={wallet ? "You hold no turbos yet." : "Connect a wallet to see your positions."}
+                onSell={wallet ? onSell : undefined}
+                busy={busy}
+              />
+              <section className="recent" aria-label="Recent activity">
+                <h2>Recent activity</h2>
+                <ActivityFeed state={state} activity={activity.slice(0, 6)} />
+              </section>
+            </div>
+            <div className="panel-col">
+              <TradePanel
+                pc={pc}
+                d={d}
+                wallet={wallet}
+                series={selected && !selected.settled ? selected : null}
+                market={state.market}
+                balance={state.user?.usdg ?? null}
+                blockNumber={state.blockNumber}
+                busy={busy}
+                onBuy={onBuy}
+              />
+            </div>
+          </div>
+        </main>
+      ) : tab === "earn" ? (
+        <main>
+          <EarnPage state={state} wallet={wallet} busy={busy} onDeposit={onDeposit} onWithdraw={onWithdraw} />
+        </main>
+      ) : (
+        <main>
+          <AgentsPage state={state} activity={activity} />
+        </main>
+      )}
+
+      <div className="toasts" aria-live="polite">
+        {toasts.map((t) => (
+          <button key={t.id} type="button" className={`toast ${t.tone}`} onClick={() => dismiss(t.id)}>
+            {t.text}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}

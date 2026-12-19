@@ -1,0 +1,167 @@
+import type { Address, Hash, PublicClient } from "viem";
+import { agentGuardAbi, turboEngineAbi } from "./abis";
+import type { Deployment } from "./chain";
+
+export type Activity = {
+  key: string;
+  block: bigint;
+  logIndex: number;
+  time: number;
+  tx: Hash;
+  actor: "agent" | "you" | "trader" | "protocol";
+  kind: "bought" | "sold" | "collected" | "knockedOut";
+  seriesId: number;
+  turbos?: bigint;
+  usdg?: bigint;
+  leverage?: number;
+  price?: bigint;
+};
+
+type MintLog = { block: bigint; logIndex: number; tx: Hash; seriesId: number; payer: Address; to: Address; usdg: bigint; turbos: bigint };
+type RedeemLog = { block: bigint; logIndex: number; tx: Hash; seriesId: number; from: Address; usdg: bigint; turbos: bigint };
+type KnockLog = { block: bigint; logIndex: number; tx: Hash; seriesId: number; price: bigint };
+type GuardLog = {
+  block: bigint;
+  logIndex: number;
+  tx: Hash;
+  kind: "bought" | "sold";
+  seriesId: number;
+  usdg: bigint;
+  turbos: bigint;
+  leverage?: number;
+};
+
+const order = (a: { block: bigint; logIndex: number }, b: { block: bigint; logIndex: number }) =>
+  a.block === b.block ? a.logIndex - b.logIndex : a.block < b.block ? -1 : 1;
+
+/** Incrementally collects engine and guard events from the deploy block on, for the activity feed and cost basis. */
+export class EventStore {
+  private next: bigint;
+  private mints: MintLog[] = [];
+  private redeems: RedeemLog[] = [];
+  private knocks: KnockLog[] = [];
+  private guardLogs: GuardLog[] = [];
+  private times = new Map<bigint, number>();
+
+  constructor(private readonly d: Deployment) {
+    this.next = BigInt(d.deployBlock);
+  }
+
+  async sync(pc: PublicClient, toBlock: bigint): Promise<void> {
+    if (toBlock < this.next) return;
+    const range = { fromBlock: this.next, toBlock };
+    const engine = { address: this.d.engine, abi: turboEngineAbi } as const;
+    const guard = { address: this.d.guard, abi: agentGuardAbi } as const;
+    const [minted, redeemed, knocked, opened, closed] = await Promise.all([
+      pc.getContractEvents({ ...engine, eventName: "Minted", ...range }),
+      pc.getContractEvents({ ...engine, eventName: "Redeemed", ...range }),
+      pc.getContractEvents({ ...engine, eventName: "KnockedOut", ...range }),
+      pc.getContractEvents({ ...guard, eventName: "TurboOpened", ...range }),
+      pc.getContractEvents({ ...guard, eventName: "TurboClosed", ...range }),
+    ]);
+    const base = (l: { blockNumber: bigint; logIndex: number; transactionHash: Hash }) => ({
+      block: l.blockNumber,
+      logIndex: l.logIndex,
+      tx: l.transactionHash,
+    });
+    for (const l of minted) {
+      const a = l.args;
+      this.mints.push({ ...base(l), seriesId: Number(a.seriesId), payer: a.payer!, to: a.to!, usdg: a.usdgIn!, turbos: a.turbosOut! });
+    }
+    for (const l of redeemed) {
+      const a = l.args;
+      this.redeems.push({ ...base(l), seriesId: Number(a.seriesId), from: a.from!, usdg: a.usdgOut!, turbos: a.turbosIn! });
+    }
+    for (const l of knocked) this.knocks.push({ ...base(l), seriesId: Number(l.args.seriesId), price: l.args.price! });
+    for (const l of opened) {
+      const a = l.args;
+      this.guardLogs.push({
+        ...base(l),
+        kind: "bought",
+        seriesId: Number(a.seriesId),
+        usdg: a.usdgIn!,
+        turbos: a.turbosOut!,
+        leverage: Number(a.leverageBps) / 10_000,
+      });
+    }
+    for (const l of closed) {
+      const a = l.args;
+      this.guardLogs.push({ ...base(l), kind: "sold", seriesId: Number(a.seriesId), usdg: a.usdgOut!, turbos: a.turbosIn! });
+    }
+
+    const blocks = new Set([...minted, ...redeemed, ...knocked, ...opened, ...closed].map((l) => l.blockNumber));
+    await Promise.all(
+      [...blocks]
+        .filter((b) => !this.times.has(b))
+        .map(async (b) => this.times.set(b, Number((await pc.getBlock({ blockNumber: b })).timestamp))),
+    );
+    this.next = toBlock + 1n;
+  }
+
+  /** Average-cost basis per series for `owner`, from their mints and redeems. */
+  costBasis(owner: Address): Map<number, bigint> {
+    const state = new Map<number, { cost: bigint; units: bigint }>();
+    const events = [
+      ...this.mints.filter((m) => m.to === owner).map((m) => ({ ...m, side: "buy" as const })),
+      ...this.redeems.filter((r) => r.from === owner).map((r) => ({ ...r, side: "sell" as const })),
+    ].sort(order);
+    for (const e of events) {
+      const s = state.get(e.seriesId) ?? { cost: 0n, units: 0n };
+      if (e.side === "buy") {
+        s.cost += e.usdg;
+        s.units += e.turbos;
+      } else if (s.units > 0n) {
+        s.cost -= (s.cost * e.turbos) / s.units;
+        s.units -= e.turbos;
+      }
+      state.set(e.seriesId, s);
+    }
+    return new Map([...state].map(([id, s]) => [id, s.cost]));
+  }
+
+  /** A redeem after its series' knock-out collects the residual instead of selling. */
+  private afterKnockOut(r: RedeemLog): boolean {
+    const k = this.knocks.find((x) => x.seriesId === r.seriesId);
+    return Boolean(k && order(k, r) < 0);
+  }
+
+  activity(user: Address | null, limit = 40): Activity[] {
+    const time = (b: bigint) => this.times.get(b) ?? 0;
+    const guard = this.d.guard;
+    const items: Activity[] = [
+      ...this.guardLogs.map((g) => ({
+        ...g,
+        key: `g${g.tx}${g.logIndex}`,
+        time: time(g.block),
+        actor: "agent" as const,
+        kind: g.kind === "sold" && this.afterKnockOut({ ...g, from: guard }) ? ("collected" as const) : g.kind,
+      })),
+      ...this.knocks.map((k) => ({
+        ...k,
+        key: `k${k.tx}${k.logIndex}`,
+        time: time(k.block),
+        actor: "protocol" as const,
+        kind: "knockedOut" as const,
+      })),
+      ...this.mints
+        .filter((m) => m.payer !== guard)
+        .map((m) => ({
+          ...m,
+          key: `m${m.tx}${m.logIndex}`,
+          time: time(m.block),
+          actor: m.to === user ? ("you" as const) : ("trader" as const),
+          kind: "bought" as const,
+        })),
+      ...this.redeems
+        .filter((r) => r.from !== guard)
+        .map((r) => ({
+          ...r,
+          key: `r${r.tx}${r.logIndex}`,
+          time: time(r.block),
+          actor: r.from === user ? ("you" as const) : ("trader" as const),
+          kind: this.afterKnockOut(r) ? ("collected" as const) : ("sold" as const),
+        })),
+    ];
+    return items.sort((a, b) => order(b, a)).slice(0, limit);
+  }
+}

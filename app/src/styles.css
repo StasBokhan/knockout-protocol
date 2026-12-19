@@ -1,0 +1,904 @@
+/* Knockout: a term sheet with one live instrument, the knock-out ladder.
+   Palette: cool paper, navy ink, cobalt for the price, vermilion for knock-out barriers. */
+
+:root {
+  --paper: #eef1f4;
+  --paper-deep: #e2e7ee;
+  --paper-raised: #f8f9fb;
+  --ink: #15213b;
+  --ink-2: #4b5873;
+  --ink-3: #7b869c;
+  --rule: #c6cdd9;
+  --price: #2346f5;
+  --price-deep: #1a35c4;
+  --barrier: #e0402a;
+  --financing: #8892a6;
+  --gain: #0b7a55;
+  --loss: #c2321f;
+  --font: "Archivo Variable", "Archivo", "Helvetica Neue", Arial, sans-serif;
+  color-scheme: light;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font);
+  font-size: 15px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: not-allowed;
+}
+
+:focus-visible {
+  outline: 2px solid var(--price);
+  outline-offset: 2px;
+}
+
+h1,
+h2 {
+  margin: 0;
+  font-stretch: 118%;
+  letter-spacing: -0.01em;
+  line-height: 1.15;
+}
+
+h1 {
+  font-size: 32px;
+  font-weight: 700;
+}
+
+h2 {
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.muted {
+  color: var(--ink-3);
+  margin: 12px 0 0;
+}
+
+.loading {
+  padding: 48px 32px;
+  color: var(--ink-2);
+}
+
+/* ---------------------------------------------------------------- masthead */
+
+.masthead {
+  display: flex;
+  align-items: center;
+  gap: 32px;
+  padding: 14px 32px;
+  border-bottom: 2px solid var(--ink);
+}
+
+.wordmark {
+  font-size: 22px;
+  font-weight: 800;
+  font-stretch: 125%;
+  letter-spacing: -0.02em;
+}
+
+.masthead nav {
+  display: flex;
+  gap: 4px;
+}
+
+.masthead nav button {
+  background: none;
+  border: 0;
+  padding: 6px 10px;
+  font-weight: 600;
+  color: var(--ink-2);
+  border-bottom: 2px solid transparent;
+}
+
+.masthead nav button[aria-current="page"] {
+  color: var(--ink);
+  border-bottom-color: var(--price);
+}
+
+.network {
+  margin-left: auto;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+.account {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 13px;
+}
+
+.account select {
+  background: var(--paper-raised);
+  border: 1px solid var(--rule);
+  border-radius: 2px;
+  padding: 5px 8px;
+}
+
+.account-balance {
+  font-weight: 600;
+}
+
+.account-balance .addr {
+  color: var(--ink-3);
+  font-weight: 400;
+  margin-right: 6px;
+}
+
+.notice-bar {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 8px 32px;
+  background: var(--paper-deep);
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+.notice-bar p {
+  margin: 0;
+  max-width: 110ch;
+}
+
+.notice-bar button {
+  margin-left: auto;
+  background: none;
+  border: 0;
+  text-decoration: underline;
+  color: var(--ink-2);
+}
+
+.read-error {
+  margin: 0;
+  padding: 8px 32px;
+  color: var(--loss);
+  font-weight: 600;
+}
+
+/* -------------------------------------------------------------- trade page */
+
+.quote-line {
+  display: flex;
+  align-items: baseline;
+  gap: 16px;
+  padding: 20px 32px 18px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.ticker {
+  font-size: 20px;
+  font-weight: 700;
+  font-stretch: 125%;
+}
+
+.spot {
+  font-size: 56px;
+  font-weight: 600;
+  font-stretch: 125%;
+  letter-spacing: -0.03em;
+  line-height: 1;
+  color: var(--price);
+}
+
+.quote-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-left: 12px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
+.status {
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.status.live {
+  color: var(--gain);
+}
+
+.status.out {
+  color: var(--barrier);
+}
+
+.status.muted {
+  color: var(--ink-3);
+  margin: 0;
+}
+
+.trade-grid {
+  display: grid;
+  grid-template-columns: 360px minmax(0, 1fr) 360px;
+  min-height: calc(100vh - 190px);
+}
+
+.ladder-col {
+  background: var(--paper-deep);
+  padding: 12px 8px 24px;
+  border-right: 1px solid var(--rule);
+}
+
+.book-col {
+  padding: 20px 28px 40px;
+  display: flex;
+  flex-direction: column;
+  gap: 36px;
+  min-width: 0;
+}
+
+.panel-col {
+  border-left: 1px solid var(--rule);
+  padding: 20px 28px 40px;
+}
+
+/* ------------------------------------------------------------------ ladder */
+
+.ladder {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: calc(100vh - 220px);
+}
+
+.ladder text {
+  font-family: var(--font);
+  paint-order: stroke;
+  stroke: var(--paper-deep);
+  stroke-width: 4px;
+  stroke-linejoin: round;
+}
+
+.price-marker text {
+  stroke: none;
+}
+
+.ladder-axis {
+  stroke: var(--ink-2);
+  stroke-width: 1;
+}
+
+.ladder-tick line {
+  stroke: var(--ink-3);
+}
+
+.ladder-tick text,
+.ladder-note {
+  fill: var(--ink-3);
+  font-size: 12px;
+}
+
+.barrier {
+  cursor: pointer;
+}
+
+.barrier .hit {
+  stroke: transparent;
+  stroke-width: 18;
+  pointer-events: stroke;
+}
+
+.barrier .rule {
+  stroke: var(--barrier);
+  stroke-width: 2;
+}
+
+.barrier.selected .rule {
+  stroke-width: 3.5;
+}
+
+.barrier-lev {
+  fill: var(--barrier);
+  font-size: 14px;
+  font-weight: 700;
+  font-stretch: 118%;
+}
+
+.barrier-price {
+  fill: var(--barrier);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.barrier.touched .rule {
+  stroke-dasharray: 7 5;
+}
+
+.barrier.settled .rule {
+  stroke: var(--ink-3);
+  stroke-width: 1;
+  stroke-dasharray: 2 4;
+}
+
+.barrier.settled text {
+  fill: var(--ink-3);
+  font-weight: 500;
+}
+
+.selected-band rect {
+  fill: var(--barrier);
+  opacity: 0.07;
+}
+
+.financing line {
+  stroke: var(--financing);
+  stroke-width: 1.5;
+  stroke-dasharray: 4 4;
+}
+
+.financing text,
+.financing-note {
+  fill: var(--financing);
+  font-size: 12px;
+}
+
+.room line {
+  stroke: var(--ink-2);
+  stroke-width: 1;
+}
+
+.room text {
+  fill: var(--ink-2);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.price-marker {
+  transition: transform 700ms cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+.price-marker line {
+  stroke: var(--price);
+  stroke-width: 2;
+}
+
+.price-marker rect {
+  fill: var(--price);
+}
+
+.price-marker text {
+  fill: #fff;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.price-marker .price-symbol {
+  fill: var(--price);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+/* ------------------------------------------------------------------ tables */
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+caption {
+  text-align: left;
+  font-size: 18px;
+  font-weight: 700;
+  font-stretch: 118%;
+  padding-bottom: 10px;
+}
+
+th,
+td {
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--rule);
+  text-align: left;
+  white-space: nowrap;
+}
+
+thead th {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-3);
+  border-bottom: 1px solid var(--ink-2);
+}
+
+tbody th {
+  font-weight: 600;
+}
+
+.num {
+  text-align: right;
+}
+
+.series-table tbody tr {
+  cursor: pointer;
+}
+
+.series-table tbody tr:hover {
+  background: var(--paper-raised);
+}
+
+.series-table tbody tr.settled {
+  cursor: default;
+  color: var(--ink-3);
+}
+
+.series-table tbody tr.settled:hover {
+  background: none;
+}
+
+.series-table tbody tr[aria-selected="true"] {
+  background: var(--paper-raised);
+}
+
+.series-table tbody tr[aria-selected="true"] th {
+  box-shadow: inset 3px 0 0 var(--price);
+}
+
+.holdings h2,
+.recent h2 {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.holdings .total {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink-2);
+  font-stretch: 100%;
+}
+
+.gain {
+  color: var(--gain);
+  font-weight: 600;
+}
+
+.loss {
+  color: var(--loss);
+  font-weight: 600;
+}
+
+td.action {
+  text-align: right;
+}
+
+td.action button {
+  background: none;
+  border: 1px solid var(--ink);
+  border-radius: 2px;
+  padding: 4px 12px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+td.action button:hover:not(:disabled) {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+/* -------------------------------------------------------------- trade panel */
+
+.trade-panel h2 {
+  font-size: 26px;
+}
+
+.subhead {
+  margin: 6px 0 18px;
+  color: var(--ink-2);
+}
+
+.notice {
+  margin: 0 0 16px;
+  padding: 10px 12px;
+  border-left: 3px solid var(--barrier);
+  background: var(--paper-raised);
+  color: var(--ink);
+  font-size: 14px;
+}
+
+.amount-field {
+  display: block;
+}
+
+.amount-field > span:first-child {
+  display: block;
+  font-size: 13px;
+  color: var(--ink-2);
+  margin-bottom: 4px;
+}
+
+.amount-input {
+  display: flex;
+  align-items: baseline;
+  border-bottom: 2px solid var(--ink);
+}
+
+.amount-input input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  font-size: 30px;
+  font-weight: 600;
+  font-stretch: 118%;
+  padding: 4px 0;
+}
+
+.amount-input input:focus-visible {
+  outline: none;
+}
+
+.amount-input:focus-within {
+  border-bottom-color: var(--price);
+}
+
+.amount-input input[aria-invalid="true"] {
+  color: var(--loss);
+}
+
+.amount-input span {
+  color: var(--ink-2);
+  font-weight: 600;
+}
+
+.presets {
+  display: flex;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.presets button {
+  flex: 1;
+  background: none;
+  border: 1px solid var(--rule);
+  border-radius: 2px;
+  padding: 5px 0;
+  font-size: 13px;
+}
+
+.presets button.on {
+  border-color: var(--ink);
+  font-weight: 600;
+}
+
+.field-error {
+  margin: 8px 0 0;
+  color: var(--loss);
+  font-size: 13px;
+}
+
+.field-hint {
+  margin: 8px 0 16px;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+dl {
+  margin: 0;
+}
+
+.quote,
+.terms {
+  margin: 20px 0;
+}
+
+.quote > div,
+.terms > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--rule);
+}
+
+.quote dt,
+.terms dt {
+  color: var(--ink-2);
+}
+
+.quote dd,
+.terms dd {
+  margin: 0;
+  text-align: right;
+  font-weight: 600;
+}
+
+.terms.compact {
+  margin: 16px 0 0;
+}
+
+.primary {
+  width: 100%;
+  height: 50px;
+  border: 0;
+  border-radius: 2px;
+  background: var(--price);
+  color: #fff;
+  font-size: 16px;
+  font-weight: 700;
+  font-stretch: 112%;
+}
+
+.primary:hover:not(:disabled) {
+  background: var(--price-deep);
+}
+
+.primary:disabled {
+  background: var(--rule);
+  color: var(--ink-3);
+}
+
+.fineprint {
+  margin: 12px 0 0;
+  font-size: 13px;
+  color: var(--ink-3);
+}
+
+/* ------------------------------------------------------------------- feeds */
+
+.feed {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.feed li {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 9px 0 9px 12px;
+  border-bottom: 1px solid var(--rule);
+  box-shadow: inset 3px 0 0 var(--rule);
+}
+
+.feed li.feed-agent {
+  box-shadow: inset 3px 0 0 var(--price);
+}
+
+.feed li.feed-knockedOut {
+  box-shadow: inset 3px 0 0 var(--barrier);
+}
+
+.feed li.feed-you {
+  box-shadow: inset 3px 0 0 var(--ink);
+}
+
+.feed time {
+  color: var(--ink-3);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+/* --------------------------------------------------------- earn and agents */
+
+.earn,
+.agents {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 400px;
+  min-height: calc(100vh - 110px);
+}
+
+.vault-terms,
+.agent-terms {
+  padding: 32px 40px 48px 32px;
+  max-width: 820px;
+}
+
+.vault-panel,
+.agent-feed {
+  border-left: 1px solid var(--rule);
+  padding: 32px 28px 48px;
+}
+
+.agent-feed h2 {
+  margin-bottom: 12px;
+}
+
+.lede {
+  margin: 12px 0 24px;
+  max-width: 62ch;
+  color: var(--ink-2);
+  font-size: 16px;
+}
+
+.meter {
+  position: relative;
+  height: 8px;
+  background: var(--paper-deep);
+  margin-top: 8px;
+}
+
+.meter-fill {
+  height: 100%;
+  background: var(--price);
+  transition: width 400ms ease;
+}
+
+.meter-fill.hot {
+  background: var(--barrier);
+}
+
+.meter-cap {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  width: 2px;
+  background: var(--ink);
+}
+
+.meter-caption {
+  margin: 8px 0 32px;
+  font-size: 13px;
+  color: var(--ink-2);
+  max-width: 62ch;
+}
+
+.segmented {
+  display: flex;
+  border-bottom: 1px solid var(--rule);
+  margin-bottom: 20px;
+}
+
+.segmented button {
+  background: none;
+  border: 0;
+  padding: 8px 16px 10px 0;
+  margin-right: 16px;
+  font-weight: 600;
+  font-size: 16px;
+  color: var(--ink-3);
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+}
+
+.segmented button[aria-selected="true"] {
+  color: var(--ink);
+  border-bottom-color: var(--price);
+}
+
+/* ------------------------------------------------------------------ toasts */
+
+.toasts {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 420px;
+  z-index: 10;
+}
+
+.toast {
+  text-align: left;
+  border: 1px solid var(--rule);
+  border-left: 4px solid var(--price);
+  background: var(--paper-raised);
+  padding: 12px 14px;
+  font-size: 14px;
+  box-shadow: 0 6px 20px rgba(21, 33, 59, 0.12);
+}
+
+.toast.ok {
+  border-left-color: var(--gain);
+}
+
+.toast.error {
+  border-left-color: var(--loss);
+}
+
+.setup {
+  max-width: 640px;
+  margin: 80px auto;
+  padding: 0 24px;
+}
+
+.setup pre {
+  background: var(--paper-deep);
+  padding: 12px 16px;
+}
+
+/* -------------------------------------------------------------- responsive */
+
+@media (max-width: 1240px) {
+  .trade-grid {
+    grid-template-columns: 320px minmax(0, 1fr);
+  }
+  .panel-col {
+    grid-column: 2;
+    grid-row: 1;
+    border-left: 0;
+    border-bottom: 1px solid var(--rule);
+  }
+  .book-col {
+    grid-column: 2;
+  }
+  .ladder-col {
+    grid-row: 1 / span 2;
+  }
+}
+
+@media (max-width: 820px) {
+  .masthead {
+    flex-wrap: wrap;
+    gap: 12px 20px;
+    padding: 12px 16px;
+  }
+  .network {
+    margin-left: 0;
+  }
+  .quote-line {
+    flex-wrap: wrap;
+    padding: 16px;
+  }
+  .spot {
+    font-size: 44px;
+  }
+  .trade-grid,
+  .earn,
+  .agents {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ladder-col,
+  .panel-col,
+  .book-col {
+    grid-column: 1;
+    grid-row: auto;
+  }
+  .ladder-col {
+    border-right: 0;
+  }
+  .book-col {
+    padding: 20px 16px;
+    overflow-x: auto;
+  }
+  .panel-col,
+  .vault-terms,
+  .agent-terms,
+  .vault-panel,
+  .agent-feed {
+    padding: 20px 16px;
+    border-left: 0;
+  }
+  .notice-bar {
+    padding: 8px 16px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .price-marker,
+  .meter-fill {
+    transition: none;
+  }
+}

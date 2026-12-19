@@ -12,6 +12,8 @@ A turbo is a leveraged position packaged as an ERC-20. There are no margin calls
 | `contracts/src/swap/UniswapV4Adapter.sol` | Executes on the Uniswap v4 SPY/USDG pool | done, fork-tested |
 | `contracts/src/AgentGuard.sol` | Ring-fenced account: AI agents trade with hard limits set by the owner | done, tested |
 | `mcp-server/` | MCP server so Claude, ChatGPT, Cursor or any MCP client can quote, open and close turbos through a guard | done, tested |
+| `keeper/` | Keeper bot: knocks out series whose barrier was touched, and can relist leverage levels as the issuer | done, tested |
+| `app/` | dApp: trade turbos on a live knock-out ladder, deposit into the LP vault, watch the agent trade | done, browser-tested on the fork |
 
 ## How it works
 
@@ -70,6 +72,33 @@ cd .. && ./scripts/e2e.sh                    # Anvil + real engine + a real MCP 
 - **Agent layer** (38): guard limits on both the reference mock engine and the real engine, including a fuzz test that daily loss never exceeds the daily limit.
 - **Fork** (4): Chainlink feed, sanity band, Uniswap v4 round trip, full turbo lifecycle on real SPY.
 - **MCP** (11 unit + 13 end-to-end), plus the 12-step demo rehearsal on a mainnet fork (`scripts/fork-rehearsal.sh`).
+- **Keeper** (5 unit + 3 end-to-end) and a **dApp** smoke test that clicks through real flows in Chrome against the fork.
+
+## The dApp
+
+![Trade view](docs/trade.png)
+
+The trade view is built around the **knock-out ladder**: a vertical price scale with the live oracle price and every series' barrier. You can see at a glance how far the price can fall before a turbo is knocked out, and watch the price approach a barrier as the market moves. Selecting a series shows its financing level and the room left. Next to it are the series table, your positions with profit and loss, and the trade panel with an exact quote. The Earn tab is the LP vault. The Agents tab shows the guard's limits, its positions and a live feed of what the agent did.
+
+```bash
+scripts/fork-demo.sh                    # terminal 1: mainnet fork with everything deployed
+cd app && npm run dev                   # terminal 2: http://127.0.0.1:5173
+node scripts/ui-smoke.mjs               # optional: clicks through buy, sell, knock-out, deposit in Chrome
+```
+
+On a local node the app offers a funded demo trader (Anvil's dev account #2), so nothing needs to be installed in a browser wallet. It also connects browser wallets. It reads `app/public/deployment.json`, which the fork demo writes, and `VITE_RPC_URL` (default `http://127.0.0.1:8545`).
+
+## Keeper
+
+`knockOut` is permissionless, but someone has to call it the moment a barrier is touched. The keeper checks the live series every couple of seconds and knocks out every touched one. With `RELIST=true` and the engine owner's key, it also lists a fresh series at the current price for each leverage level that lost its series.
+
+```bash
+cd keeper && npm run build
+RPC_URL=... DEPLOYMENT_FILE=../contracts/deployments/fork.json KEEPER_PRIVATE_KEY=0x... node dist/index.js
+node dist/index.js --once               # a single pass, e.g. from cron
+```
+
+`scripts/keeper-e2e.sh` tests it on a local chain: nothing happens while barriers hold; when a price crashes through two barriers, any address can knock both series out; and only the owner can relist.
 
 ## Agent layer
 
@@ -152,7 +181,7 @@ This runs the real contracts against real SPY, real USDG, the real Uniswap v4 SP
 
 ## Next steps
 
-1. Mainnet deploy script with the parameters above, a multisig owner and a timelock.
-2. Keeper bot for knock-outs and for listing new series as old ones drift away from target leverage.
-3. Front end with geofencing, plus a demo video of Claude trading through a guard.
+1. Cheaper execution: route across the SPY pools and net mints against redeems. A 10x round trip on the 0.35% pool costs about 9% of the premium today.
+2. Mainnet deploy script with the parameters above, a multisig owner and a timelock.
+3. Server-side geofencing for the hosted dApp, and an indexer instead of reading events from the chain in the browser.
 4. Audit, then a capped mainnet beta on SPY.
