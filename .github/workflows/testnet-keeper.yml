@@ -1,0 +1,50 @@
+# Keeps the public testnet deployment alive: every 5 minutes it relays Chainlink's mainnet SPY round into the
+# testnet RelayPriceFeed, knocks out every series whose barrier was touched, and keeps 3x/5x/10x/15x listed near
+# the price. Needs the repository secret TESTNET_KEEPER_KEY (the testnet key that owns the engine).
+# GitHub may delay scheduled runs by a few minutes, which is fine for a testnet.
+name: Testnet keeper
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: testnet-keeper
+  cancel-in-progress: false
+
+jobs:
+  keeper:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      KEEPER_PRIVATE_KEY: ${{ secrets.TESTNET_KEEPER_KEY }}
+    steps:
+      - name: Skip until the keeper key is set
+        if: env.KEEPER_PRIVATE_KEY == ''
+        run: echo "::notice::Set the TESTNET_KEEPER_KEY repository secret to run the testnet keeper."
+      - uses: actions/checkout@v4
+        if: env.KEEPER_PRIVATE_KEY != ''
+      - uses: actions/setup-node@v4
+        if: env.KEEPER_PRIVATE_KEY != ''
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: keeper/package-lock.json
+      - name: Build the keeper
+        if: env.KEEPER_PRIVATE_KEY != ''
+        working-directory: keeper
+        run: npm ci && npm run build
+      - name: One pass (relay the price, knock out, keep the ladder)
+        if: env.KEEPER_PRIVATE_KEY != ''
+        working-directory: keeper
+        env:
+          RPC_URL: https://rpc.testnet.chain.robinhood.com
+          DEPLOYMENT_FILE: ../contracts/deployments/testnet.json
+          LADDER: "true"
+          RELAY_SOURCE_RPC: https://rpc.mainnet.chain.robinhood.com
+          RELAY_SOURCE_FEED: "0x319724394D3A0e3669269846abE664Cd621f9f6A"
+        run: node dist/index.js --once

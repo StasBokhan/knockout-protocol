@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Chain, PublicClient } from "viem";
-import { buyTurbo, depositToVault, rollTurbo, sellTurbo, withdrawFromVault } from "./actions";
+import { buyTurbo, depositToVault, mintTestUsdg, rollTurbo, sellTurbo, withdrawFromVault } from "./actions";
 import {
   browserWallet,
   demoWallet,
@@ -9,6 +9,7 @@ import {
   makeChain,
   makePublicClient,
   networkName,
+  TESTNET_FAUCET,
   type Deployment,
   type Wallet,
 } from "./chain";
@@ -164,6 +165,13 @@ function Desk({ d, chain, pc }: Boot) {
       return r.usdgIn > 0n ? `${moved} for ${usdg(r.usdgIn)} USDG.` : `${moved} and received ${usdg(r.usdgOut)} USDG.`;
     });
 
+  const onFaucet = () =>
+    run(async () => {
+      if (!wallet) throw new Error("Connect a wallet first.");
+      await mintTestUsdg(pc, wallet, d, 10_000_000_000n, (t) => push(t));
+      return "Minted 10,000 test USDG.";
+    });
+
   const onDeposit = (amount: bigint) =>
     run(async () => {
       if (!wallet) throw new Error("Connect a wallet first.");
@@ -216,15 +224,34 @@ function Desk({ d, chain, pc }: Boot) {
               <span className="addr">{shortAddress(wallet.address)}</span> {usdg(state.user.usdg)} USDG
             </span>
           )}
+          {d.testnet && wallet && state?.user && (
+            state.user.eth === 0n ? (
+              <a className="faucet" href={TESTNET_FAUCET} target="_blank" rel="noreferrer">
+                Get testnet ETH for gas
+              </a>
+            ) : (
+              <button type="button" className="faucet" disabled={busy} onClick={onFaucet}>
+                Get 10,000 test USDG
+              </button>
+            )
+          )}
         </div>
       </header>
 
       {noticeOpen && (
         <div className="notice-bar" role="note">
-          <p>
-            Stock Tokens are not available to US persons and are restricted in other countries, including Canada, the
-            UK and Switzerland. {isLocalNode ? "This is a local fork for demonstration. " : ""}The contracts are not audited.
-          </p>
+          {d.testnet ? (
+            <p>
+              Robinhood Chain testnet. USDG and SPY here are test tokens with no value, and the SPY price is relayed from
+              Chainlink on mainnet. The contracts are not audited.
+            </p>
+          ) : (
+            <p>
+              Stock Tokens are not available to US persons and are restricted in other countries, including Canada, the
+              UK and Switzerland. {isLocalNode ? "This is a local fork for demonstration. " : ""}The contracts are not
+              audited.
+            </p>
+          )}
           <button type="button" onClick={() => setNoticeOpen(false)}>
             Dismiss
           </button>
@@ -241,7 +268,10 @@ function Desk({ d, chain, pc }: Boot) {
             <span className="ticker">{state.market.symbol}</span>
             <span className="spot">{usd(state.market.spot)}</span>
             <span className="quote-meta">
-              <span>Oracle price, updated {ago(state.timestamp - state.market.updatedAt)}</span>
+              <span>
+                {d.testnet ? "Chainlink price, relayed from mainnet" : "Oracle price"}, updated{" "}
+                {ago(state.timestamp - state.market.updatedAt)}
+              </span>
               <span className={`status ${state.market.open && !state.market.paused ? "live" : "out"}`}>
                 {state.market.paused ? "Trading paused" : state.market.open ? "Market open" : "Market closed"}
               </span>

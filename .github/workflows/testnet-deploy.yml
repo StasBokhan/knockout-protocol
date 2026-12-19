@@ -1,0 +1,44 @@
+# Manual fallback for deploying a new testnet instance from GitHub's runners (for when the deploy cannot run
+# locally). Uses the TESTNET_KEEPER_KEY secret as the deployer and owner, and the TESTNET_AGENT_ADDRESS
+# variable for the demo agent. Commits the new contracts/deployments/testnet.json to the branch it ran on.
+name: Testnet deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: 'Type "deploy" to deploy a new testnet instance (replaces contracts/deployments/testnet.json)'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  deploy:
+    if: inputs.confirm == 'deploy'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: foundry-rs/foundry-toolchain@v1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Solidity dependencies
+        working-directory: contracts
+        run: |
+          forge install foundry-rs/forge-std@v1.18.0 --no-git
+          forge install OpenZeppelin/openzeppelin-contracts@v5.1.0 --no-git
+      - name: Deploy
+        env:
+          TESTNET_DEPLOYER_PK: ${{ secrets.TESTNET_KEEPER_KEY }}
+          TESTNET_AGENT_ADDRESS: ${{ vars.TESTNET_AGENT_ADDRESS }}
+          VERIFY: "1"
+        run: scripts/testnet-deploy.sh
+      - name: Commit the addresses
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add contracts/deployments/testnet.json
+          git commit -m "Deploy a new Robinhood Chain testnet instance"
+          git push

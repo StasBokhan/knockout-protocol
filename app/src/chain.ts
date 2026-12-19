@@ -22,7 +22,18 @@ export type Deployment = {
   agent: Address;
   usdg: Address;
   spy: Address;
+  /** Robinhood Chain testnet: test USDG anyone can mint and a price relayed from mainnet. */
+  testnet?: boolean;
 };
+
+export const TESTNET_FAUCET = "https://faucet.testnet.chain.robinhood.com";
+const EXPLORERS: Record<number, string> = { 46630: "https://explorer.testnet.chain.robinhood.com" };
+
+/** Link to a transaction on the chain's explorer, if it has one. */
+export function explorerTx(d: Deployment, hash: string): string | null {
+  const base = EXPLORERS[d.chainId];
+  return base ? `${base}/tx/${hash}` : null;
+}
 
 export const RPC_URL: string = import.meta.env.VITE_RPC_URL ?? "http://127.0.0.1:8545";
 
@@ -32,7 +43,8 @@ const DEMO_TRADER_KEY = "0x5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a
 export const isLocalNode = /\/\/(127\.0\.0\.1|localhost)(:|\/|$)/.test(RPC_URL);
 
 export async function loadDeployment(): Promise<Deployment> {
-  const res = await fetch("/deployment.json", { cache: "no-store" });
+  // Relative to the app's base path, so the same build works at / and under a GitHub Pages project path.
+  const res = await fetch(`${import.meta.env.BASE_URL}deployment.json`, { cache: "no-store" });
   if (!res.ok) throw new Error("No deployment found.");
   return res.json();
 }
@@ -72,9 +84,18 @@ export async function browserWallet(chain: Chain): Promise<Wallet> {
   try {
     await ethereum.request({ method: "wallet_switchEthereumChain", params: [{ chainId }] });
   } catch {
+    const explorer = EXPLORERS[chain.id];
     await ethereum.request({
       method: "wallet_addEthereumChain",
-      params: [{ chainId, chainName: chain.name, nativeCurrency: chain.nativeCurrency, rpcUrls: [RPC_URL] }],
+      params: [
+        {
+          chainId,
+          chainName: chain.name,
+          nativeCurrency: chain.nativeCurrency,
+          rpcUrls: [RPC_URL],
+          ...(explorer ? { blockExplorerUrls: [explorer] } : {}),
+        },
+      ],
     });
   }
   return { kind: "browser", address, client: createWalletClient({ chain, transport: custom(ethereum), account: address }) };

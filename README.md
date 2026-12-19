@@ -14,6 +14,9 @@ A turbo is a leveraged position packaged as an ERC-20. There are no margin calls
 | `mcp-server/` | MCP server so Claude, ChatGPT, Cursor or any MCP client can quote, open and close turbos through a guard | done, tested |
 | `keeper/` | Keeper bot: knocks out series whose barrier was touched, and can relist leverage levels as the issuer | done, tested |
 | `app/` | dApp: trade turbos on a live knock-out ladder, deposit into the LP vault, watch the agent trade | done, browser-tested on the fork |
+| Robinhood Chain testnet | Public deployment with the production contracts, a relayed mainnet SPY price and a keeper on GitHub Actions | live, verified, see [`docs/TESTNET.md`](docs/TESTNET.md) |
+
+**Try it on Robinhood Chain testnet:** https://stasbokhan.github.io/knockout-protocol/ (test tokens, live SPY price relayed from Chainlink on mainnet). Engine [`0xD2C4…3083`](https://explorer.testnet.chain.robinhood.com/address/0xD2C4aFb034a0537ef5c021EA9b27C986c7Fb3083), all addresses in [`docs/TESTNET.md`](docs/TESTNET.md).
 
 ## How it works
 
@@ -113,7 +116,7 @@ On a local node the app offers a funded demo trader (Anvil's dev account #2), so
 
 ## Keeper
 
-`knockOut` is permissionless, but someone has to call it the moment a barrier is touched. The keeper checks the live series every couple of seconds and knocks out every touched one. With `RELIST=true` and the engine owner's key, it also lists a fresh series at the current price for each leverage level that lost its series.
+`knockOut` is permissionless, but someone has to call it the moment a barrier is touched. The keeper checks the live series every couple of seconds and knocks out every touched one. With `RELIST=true` and the engine owner's key, it also lists a fresh series at the current price for each leverage level that lost its series. With `LADDER=true` it keeps every level listed near the price on each pass, so there is always a series to buy or roll into: a level without a series gets one, and a series that drifted onto a level that is already covered stops taking new buyers. On testnet it also relays Chainlink's mainnet SPY round into the testnet price feed (`RELAY_SOURCE_FEED`).
 
 ```bash
 cd keeper && npm run build

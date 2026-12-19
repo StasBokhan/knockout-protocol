@@ -55,6 +55,7 @@ export type VaultView = {
 
 export type UserView = {
   address: Address;
+  eth: bigint; // for gas
   usdg: bigint;
   engineAllowance: bigint;
   vaultAllowance: bigint;
@@ -193,7 +194,8 @@ export async function readState(pc: PublicClient, d: Deployment, userAddress: Ad
 
   let user: UserView | null = null;
   if (userAddress) {
-    const [usdg, engineAllowance, vaultAllowance, vaultShares, maxWithdraw, balances, holdings] = await Promise.all([
+    const [eth, usdg, engineAllowance, vaultAllowance, vaultShares, maxWithdraw, balances, holdings] = await Promise.all([
+      pc.getBalance({ address: userAddress }),
       pc.readContract({ address: d.usdg, abi: erc20Abi, functionName: "balanceOf", args: [userAddress] }),
       pc.readContract({ address: d.usdg, abi: erc20Abi, functionName: "allowance", args: [userAddress, d.engine] }),
       pc.readContract({ address: d.usdg, abi: erc20Abi, functionName: "allowance", args: [userAddress, d.vault] }),
@@ -210,6 +212,7 @@ export async function readState(pc: PublicClient, d: Deployment, userAddress: Ad
       vaultShares > 0n ? await pc.readContract({ ...vault, functionName: "convertToAssets", args: [vaultShares] }) : 0n;
     user = {
       address: userAddress,
+      eth,
       usdg,
       engineAllowance,
       vaultAllowance,

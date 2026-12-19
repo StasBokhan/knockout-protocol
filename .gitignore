@@ -4,6 +4,7 @@ contracts/cache/
 contracts/broadcast/
 contracts/lib/
 contracts/deployments/*.json
+!contracts/deployments/testnet.json
 
 # Node
 node_modules/
@@ -16,3 +17,4 @@ app/public/deployment.json
 .env
 *.env
 !.env.example
+app/dist-testnet/
