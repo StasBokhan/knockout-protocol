@@ -66,6 +66,13 @@ export function explainError(e: unknown, usdgDecimals = 6): string {
         case "TooMuchIn":
         case "TooLittleOut":
           return "The DEX could not fill within the allowed price band. Try a smaller amount or retry later.";
+        case "BarrierTooClose":
+          return "The target series' knock-out barrier is too close to the price to roll into. Pick a series with more room.";
+        case "RollCostTooHigh":
+          return `The roll would cost ${u(args[0])}, more than the ${u(args[1])} allowed. Quote again and retry.`;
+        case "NoLiquidity":
+        case "PartialFill":
+          return "The DEX pools do not have enough liquidity for this amount. Try a smaller amount.";
         case "BarrierNotTouched":
           return "The knock-out barrier has not been touched yet.";
         case "Undercollateralized":

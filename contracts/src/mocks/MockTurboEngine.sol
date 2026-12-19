@@ -212,6 +212,78 @@ contract MockTurboEngine is ITurboEngine, Ownable, ReentrancyGuard {
         if (!_syncKnockOut(seriesId, s)) revert BarrierNotTouched(seriesId);
     }
 
+    /// @notice Keeps the number of turbos and settles the difference in value between the two series, less a fee
+    ///         on the notional (the same economics as the real engine's debt swap).
+    function roll(
+        uint256 fromId,
+        uint256 toId,
+        uint256 turbosIn,
+        uint256 maxUsdgIn,
+        uint256 minUsdgOut,
+        address to
+    ) external nonReentrant returns (uint256 usdgOut, uint256 usdgIn) {
+        if (_syncKnockOut(fromId, _get(fromId))) revert SeriesKnockedOut(fromId);
+        if (_syncKnockOut(toId, _get(toId))) revert SeriesKnockedOut(toId);
+        string memory reason;
+        (usdgOut, usdgIn,, reason) = quoteRoll(fromId, toId, turbosIn);
+        if (bytes(reason).length != 0) revert InvalidParams();
+        if (usdgOut < minUsdgOut) revert Slippage(usdgOut, minUsdgOut);
+        if (usdgIn > maxUsdgIn) revert Slippage(maxUsdgIn, usdgIn);
+
+        TurboToken(_series[fromId].turbo).burn(msg.sender, turbosIn);
+        if (usdgIn > 0) _usdg.safeTransferFrom(msg.sender, address(this), usdgIn);
+        TurboToken(_series[toId].turbo).mint(to, turbosIn);
+        if (usdgOut > 0) _usdg.safeTransfer(to, usdgOut);
+        emit Rolled(fromId, toId, msg.sender, to, turbosIn, usdgOut, usdgIn);
+    }
+
+    function quoteRoll(uint256 fromId, uint256 toId, uint256 turbosIn)
+        public
+        view
+        returns (uint256 usdgOut, uint256 usdgIn, uint256 fee, string memory reason)
+    {
+        uint256 spot;
+        (reason, spot) = _rollReason(fromId, toId, turbosIn);
+        if (bytes(reason).length != 0) return (0, 0, 0, reason);
+        uint256 valueFrom = _valueOf(_series[fromId], turbosIn, spot);
+        uint256 valueTo = _valueOf(_series[toId], turbosIn, spot);
+        fee = turbosIn * spot / 1e18 * _series[fromId].ratio / 1e18 / usdgScale * mintFeeBps / 10_000;
+        if (valueFrom >= valueTo + fee) usdgOut = valueFrom - valueTo - fee;
+        else usdgIn = valueTo + fee - valueFrom;
+    }
+
+    function _rollReason(uint256 fromId, uint256 toId, uint256 turbosIn)
+        internal
+        view
+        returns (string memory, uint256 spot)
+    {
+        SeriesState storage src = _get(fromId);
+        SeriesState storage dst = _get(toId);
+        if (turbosIn == 0) return ("amount is zero", 0);
+        if (
+            fromId == toId || src.underlying != dst.underlying || src.isLong != dst.isLong
+                || src.ratio != dst.ratio
+        ) {
+            return ("series are not interchangeable", 0);
+        }
+        spot = _spot(src);
+        if (src.knockedOut || _touchedNow(src, spot)) return ("source series is knocked out", 0);
+        if (dst.knockedOut || _touchedNow(dst, spot)) return ("target series is knocked out", 0);
+        if (!dst.active) return ("target series is inactive", 0);
+        return ("", spot);
+    }
+
+    function _touchedNow(SeriesState storage s, uint256 spot) internal view returns (bool) {
+        (, uint256 b) = _levels(s);
+        return _touched(s, spot, b);
+    }
+
+    /// @dev USDG value of `turbos` at `spot`.
+    function _valueOf(SeriesState storage s, uint256 turbos, uint256 spot) internal view returns (uint256) {
+        (uint256 f,) = _levels(s);
+        return turbos * _intrinsicPerTurbo(s, spot, f) / 1e18 / usdgScale;
+    }
+
     // -------------------------------------------------------------- internals
 
     function _deployToken(address underlying, bool isLong, uint256 seriesId) internal returns (TurboToken) {
@@ -219,7 +291,8 @@ contract MockTurboEngine is ITurboEngine, Ownable, ReentrancyGuard {
         string memory idStr = Strings.toString(seriesId);
         return new TurboToken(
             string.concat("Turbo ", isLong ? "Long " : "Short ", sym, " #", idStr),
-            string.concat(isLong ? "TL-" : "TS-", sym, "-", idStr)
+            string.concat(isLong ? "TL-" : "TS-", sym, "-", idStr),
+            address(this)
         );
     }
 

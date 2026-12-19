@@ -6,7 +6,7 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {RobinhoodMainnet as RH} from "../RobinhoodMainnet.sol";
 import {ForkDemoMarket, IPoolManagerDemo} from "./ForkDemoMarket.sol";
 import {ChainlinkPriceFeed, AggregatorV3Interface} from "../../src/oracles/ChainlinkPriceFeed.sol";
-import {UniswapV4Adapter, IPoolManager, PoolKey} from "../../src/swap/UniswapV4Adapter.sol";
+import {UniswapV4Adapter, IPoolManager} from "../../src/swap/UniswapV4Adapter.sol";
 import {LPVault, ILendingEngine} from "../../src/core/LPVault.sol";
 import {TurboEngine, ILendingVault} from "../../src/core/TurboEngine.sol";
 import {AgentGuard} from "../../src/AgentGuard.sol";
@@ -14,9 +14,10 @@ import {AgentGuardFactory} from "../../src/AgentGuardFactory.sol";
 import {ITurboEngine} from "../../src/interfaces/ITurboEngine.sol";
 
 /// @notice FORK DEMO ONLY. Deploys the real protocol on a local Anvil fork of Robinhood Chain mainnet:
-///         real SPY, real USDG, the real Uniswap v4 SPY/USDG pool and the real Chainlink RHSPY/USD feed.
+///         real SPY, real USDG, the three real Uniswap v4 SPY/USDG pools the adapter routes across and the
+///         real Chainlink RHSPY/USD feed.
 ///         The deployer must already hold USDG and SPY on the fork (scripts/fork-demo.sh funds it).
-///         Series: SPY 3x, 5x, 10x and 15x. The guard lets its agent trade 250 USDG per trade and 500 USDG
+///         Series: SPY 3x, 5x, 10x and 15x. The guard lets its agent trade 250 USDG per trade and 600 USDG
 ///         per day at up to 10x, so the 15x series shows a blocked trade.
 contract DeployFork is Script {
     uint256 internal constant ANVIL_PK_0 = 0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80;
@@ -58,34 +59,31 @@ contract DeployFork is Script {
         console2.log("market", address(d.market));
     }
 
-    function _key() internal pure returns (PoolKey memory) {
-        return PoolKey({
-            currency0: RH.SPY,
-            currency1: RH.USDG,
-            fee: RH.SPY_USDG_FEE,
-            tickSpacing: RH.SPY_USDG_TICK_SPACING,
-            hooks: address(0)
-        });
-    }
-
     function _deployCore(address owner) internal returns (Deployed memory d) {
         d.chainlink = new ChainlinkPriceFeed(owner, AggregatorV3Interface(address(0)), 0);
         d.chainlink.setFeed(RH.SPY, AggregatorV3Interface(RH.RHSPY_USD_FEED), 100e18, 5_000e18, true);
-        d.market = new ForkDemoMarket(d.chainlink, IPoolManagerDemo(RH.POOL_MANAGER), _key());
+        d.market = new ForkDemoMarket(d.chainlink, IPoolManagerDemo(RH.POOL_MANAGER), RH.spyUsdgPools());
 
         d.dex = new UniswapV4Adapter(IPoolManager(RH.POOL_MANAGER), owner);
-        d.dex.setPool(_key());
+        d.dex
+            .setRoute(
+                RH.spyUsdgPools(),
+                RH.SPY_ROUTE_MIN_CHUNK_SPY,
+                RH.SPY_ROUTE_MIN_CHUNK_USDG,
+                RH.SPY_ROUTE_MAX_CHUNKS
+            );
 
         d.vault = new LPVault(IERC20(RH.USDG), owner, type(uint256).max, 9_000);
         d.engine = new TurboEngine(IERC20(RH.USDG), ILendingVault(address(d.vault)), d.market, d.dex, owner);
         d.vault.setEngine(ILendingEngine(address(d.engine)));
         d.engine.setMarketHours(0, 0, true); // demo: trade even while the US market is closed
-        // staleness 7 days (the fork's last Chainlink round can be a weekend old), expected cost 0.7% (pool fee 0.35% plus impact), bands 1.5% / 4%
-        d.engine.setMarket(RH.SPY, 7 days, 70, 150, 400, 500e18);
+        // Staleness 7 days (the fork's last Chainlink round can be a weekend old). Expected one-way cost 0.3%:
+        // routed across the three pools, an order of up to ~40 SPY fills within that. Bands 1.5% / 4%.
+        d.engine.setMarket(RH.SPY, 7 days, 30, 150, 400, 500e18);
 
         require(IERC20(RH.USDG).transfer(address(d.market), MARKET_USDG), "fund market usdg");
         require(IERC20(RH.SPY).transfer(address(d.market), MARKET_SPY), "fund market spy");
-        d.market.align(); // pool mid = oracle price
+        d.market.align(); // every pool's mid = oracle price
     }
 
     function _listSeries(TurboEngine engine, ForkDemoMarket market) internal {
@@ -114,7 +112,7 @@ contract DeployFork is Script {
                     maxLeverageBps: 100_000,
                     canClose: true,
                     maxPerTrade: 250e6,
-                    dailyLimit: 500e6
+                    dailyLimit: 600e6
                 })
             );
         require(IERC20(RH.USDG).transfer(address(d.guard), GUARD_FUNDS), "fund guard");

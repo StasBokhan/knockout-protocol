@@ -10,7 +10,8 @@ A turbo is a leveraged position packaged as a token. It has a fixed knock-out ba
 You trade through an AgentGuard contract that the user funded. The guard enforces hard limits on-chain (per-trade and daily USDG caps, maximum leverage, allowed underlyings, key expiry, pause). You cannot change or bypass them.
 
 Recommended flow: get_limits -> list_turbos -> quote_turbo and explain_risk -> open_turbo only after the user agrees -> get_positions -> close_turbo.
-Before opening, always tell the user the knock-out level and the maximum loss. Never present returns as guaranteed.`;
+To change the leverage of an open position without trading (for example to move the knock-out further away), use quote_roll and then roll_turbo: the position keeps its size in the underlying, only the debt difference is settled, and there are no DEX fees.
+Before opening or rolling, always tell the user the knock-out level and what it costs. Never present returns as guaranteed.`;
 
 const json = (data: unknown) =>
   JSON.stringify(data, (_k, v) => (typeof v === "bigint" ? v.toString() : v), 2);
@@ -138,6 +139,50 @@ export function createServer(service: TurboService): McpServer {
         () => service.positions(),
         (r) =>
           `${r.openPositions} open position(s) worth ${r.totalValueUsdg} USDG (P&L ${r.totalPnlUsdg} USDG). Guard holds ${r.usdgBalance} USDG.`,
+      ),
+  );
+
+  const rollInput = {
+    fromSeriesId: seriesId.describe("Series id of the position to move"),
+    toSeriesId: seriesId.describe("Series id to move it into (same underlying)"),
+    amount: z
+      .union([z.literal("all"), z.number().positive()])
+      .default("all")
+      .describe('"all" or a number of turbos'),
+    maxSlippageBps,
+  };
+
+  server.registerTool(
+    "quote_roll",
+    {
+      title: "Quote a roll",
+      description:
+        "Quotes moving an open position into another series on the same underlying without trading on the DEX: the size in the underlying stays and the leverage and knock-out level change. Shows the USDG the guard would receive (more leverage) or pay (less leverage), the fee, both series' knock-out levels, and whether the guard allows it. Call before roll_turbo.",
+      inputSchema: rollInput,
+      annotations: READ,
+    },
+    ({ fromSeriesId, toSeriesId, amount, maxSlippageBps }) =>
+      run(
+        () => service.quoteRoll(fromSeriesId, toSeriesId, amount, maxSlippageBps),
+        (r) =>
+          `Moving ${short(r.turbos)} ${r.from.turbo} (${r.from.leverage}x, knock-out ${r.from.distanceToKnockOutPct}% away) into ${r.to.turbo} (${r.to.leverage}x, knock-out ${r.to.distanceToKnockOutPct}% away) ${r.usdgPaid > 0 ? `costs ${r.usdgPaid} USDG` : `pays ${r.usdgReceived} USDG`} (fee ${r.feeUsdg}). ${r.possible ? "" : `Not possible now: ${r.reason}. `}Guard: ${r.guardCheck.allowed ? "allowed" : `blocked (${r.guardCheck.reason})`}.`,
+      ),
+  );
+
+  server.registerTool(
+    "roll_turbo",
+    {
+      title: "Roll a turbo",
+      description:
+        "Moves an open position into another series on the same underlying, with no DEX trade: the position keeps its size in the underlying, its leverage and knock-out level change, and only the debt difference is settled in USDG. Less leverage costs USDG (counted against the daily limit); more leverage pays USDG into the guard. Only call this after the user has agreed to the quote.",
+      inputSchema: rollInput,
+      annotations: WRITE,
+    },
+    ({ fromSeriesId, toSeriesId, amount, maxSlippageBps }) =>
+      run(
+        () => service.roll(fromSeriesId, toSeriesId, amount, maxSlippageBps),
+        (r) =>
+          `Moved ${short(r.turbosMoved)} turbos into ${r.turbo} (${r.leverageNow}x, knock-out at $${r.knockOutBarrierUsd}, ${r.distanceToKnockOutPct}% away) ${r.usdgPaid > 0 ? `for ${r.usdgPaid} USDG` : `and received ${r.usdgReceived} USDG`}. ${r.remainingTodayUsdg} USDG left today. Tx ${r.txHash}`,
       ),
   );
 

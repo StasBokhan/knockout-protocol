@@ -420,6 +420,136 @@ export class TurboService {
     };
   }
 
+  /** USDG bounds for a roll: what may be paid (capped at what the guard allows) and what must come back. */
+  private rollBounds(usdgOut: bigint, usdgIn: bigint, maxSlippageBps: number, spendCap: bigint) {
+    const withSlippage = (usdgIn * BigInt(10_000 + maxSlippageBps) + 9_999n) / 10_000n;
+    const maxUsdgIn = usdgIn === 0n ? 0n : withSlippage < spendCap ? withSlippage : usdgIn > spendCap ? usdgIn : spendCap;
+    const minUsdgOut = (usdgOut * BigInt(10_000 - maxSlippageBps)) / 10_000n;
+    return { maxUsdgIn, minUsdgOut };
+  }
+
+  private async rollAmount(fromId: number, amount: "all" | number) {
+    const { s } = await this.rawSeries(fromId);
+    const balance = await this.turboBalance(s.turbo);
+    if (balance === 0n) throw new Error(`The guard holds no turbos of series ${fromId}.`);
+    const turbosIn = amount === "all" ? balance : parseUnits(String(amount), 18);
+    if (turbosIn > balance) throw new Error(`Only ${formatUnits(balance, 18)} turbos of series ${fromId} are held.`);
+    return turbosIn;
+  }
+
+  private async spendCap(agent: Address) {
+    const [p, remaining] = await Promise.all([
+      this.policy(),
+      this.pc.readContract({ address: this.guard, abi: agentGuardAbi, functionName: "remainingToday", args: [agent] }),
+    ]);
+    return p.maxPerTrade < remaining ? p.maxPerTrade : remaining;
+  }
+
+  /** What moving a position into another series would pay or cost, and whether the guard allows it. */
+  async quoteRoll(fromId: number, toId: number, amount: "all" | number, maxSlippageBps = 50) {
+    const agent = this.requireAgent();
+    const { decimals } = await this.usdg();
+    const turbosIn = await this.rollAmount(fromId, amount);
+    const [[usdgOut, usdgIn, fee, reason], cap, from, to] = await Promise.all([
+      this.pc.readContract({
+        address: this.engine,
+        abi: turboEngineAbi,
+        functionName: "quoteRoll",
+        args: [BigInt(fromId), BigInt(toId), turbosIn],
+      }),
+      this.spendCap(agent),
+      this.describeSeries(fromId),
+      this.describeSeries(toId),
+    ]);
+    const { maxUsdgIn } = this.rollBounds(usdgOut, usdgIn, maxSlippageBps, cap);
+    const [ok, why] = await this.pc.readContract({
+      address: this.guard,
+      abi: agentGuardAbi,
+      functionName: "checkRoll",
+      args: [agent, BigInt(fromId), BigInt(toId), turbosIn, maxUsdgIn],
+    });
+    const brief = (s: typeof from) => ({
+      seriesId: s.seriesId,
+      turbo: s.turboSymbol,
+      leverage: s.leverage,
+      knockOutBarrierUsd: s.knockOutBarrierUsd,
+      distanceToKnockOutPct: s.distanceToKnockOutPct,
+    });
+    return {
+      from: brief(from),
+      to: brief(to),
+      turbos: formatUnits(turbosIn, 18),
+      usdgReceived: round(num(usdgOut, decimals)),
+      usdgPaid: round(num(usdgIn, decimals)),
+      feeUsdg: round(num(fee, decimals)),
+      possible: reason === "",
+      ...(reason === "" ? {} : { reason }),
+      guardCheck: ok ? { allowed: true as const } : { allowed: false as const, reason: why },
+      note: `No DEX trade: the position keeps its ${from.underlyingSymbol} exposure and only the debt difference is settled. More leverage pays USDG into the guard; less leverage costs USDG and counts against the daily limit.`,
+    };
+  }
+
+  async roll(fromId: number, toId: number, amount: "all" | number, maxSlippageBps = 50) {
+    const { walletClient, account } = this.requireWallet();
+    const { decimals } = await this.usdg();
+    const turbosIn = await this.rollAmount(fromId, amount);
+    const [[usdgOut, usdgIn, , reason], cap] = await Promise.all([
+      this.pc.readContract({
+        address: this.engine,
+        abi: turboEngineAbi,
+        functionName: "quoteRoll",
+        args: [BigInt(fromId), BigInt(toId), turbosIn],
+      }),
+      this.spendCap(account.address),
+    ]);
+    if (reason) throw new Error(`The engine cannot roll this position: ${reason}.`);
+    const { maxUsdgIn, minUsdgOut } = this.rollBounds(usdgOut, usdgIn, maxSlippageBps, cap);
+
+    // Ask the guard first so a blocked roll costs no gas and returns a clear reason.
+    const [ok, why] = await this.pc.readContract({
+      address: this.guard,
+      abi: agentGuardAbi,
+      functionName: "checkRoll",
+      args: [account.address, BigInt(fromId), BigInt(toId), turbosIn, maxUsdgIn],
+    });
+    if (!ok) throw new PolicyError(why);
+
+    const { request } = await this.pc.simulateContract({
+      account,
+      address: this.guard,
+      abi: agentGuardAbi,
+      functionName: "rollTurbo",
+      args: [BigInt(fromId), BigInt(toId), turbosIn, maxUsdgIn, minUsdgOut],
+    });
+    const hash = await walletClient.writeContract(request);
+    const receipt = await this.pc.waitForTransactionReceipt({ hash });
+    if (receipt.status !== "success") throw new Error(`Transaction ${hash} reverted.`);
+
+    const [event] = parseEventLogs({ abi: agentGuardAbi, eventName: "TurboRolled", logs: receipt.logs });
+    const [remaining, to] = await Promise.all([
+      this.pc.readContract({
+        address: this.guard,
+        abi: agentGuardAbi,
+        functionName: "remainingToday",
+        args: [account.address],
+      }),
+      this.describeSeries(toId),
+    ]);
+    return {
+      txHash: hash,
+      fromSeriesId: fromId,
+      toSeriesId: toId,
+      turbo: to.turboSymbol,
+      turbosMoved: formatUnits(turbosIn, 18),
+      usdgReceived: round(num(event?.args.usdgOut ?? 0n, decimals)),
+      usdgPaid: round(num(event?.args.usdgIn ?? 0n, decimals)),
+      leverageNow: to.leverage,
+      knockOutBarrierUsd: to.knockOutBarrierUsd,
+      distanceToKnockOutPct: to.distanceToKnockOutPct,
+      remainingTodayUsdg: round(num(remaining, decimals)),
+    };
+  }
+
   async close(id: number, amount: "all" | number, maxSlippageBps = 50) {
     const { walletClient, account } = this.requireWallet();
     const { decimals } = await this.usdg();

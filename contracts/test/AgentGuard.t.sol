@@ -297,6 +297,119 @@ contract AgentGuardTest is BaseTest {
         assertEq(reason, "amount exceeds the remaining daily limit");
     }
 
+    // ------------------------------------------------------------------ roll
+
+    function test_Roll_ToMoreLeveragePaysIntoTheGuard() public {
+        vm.prank(owner);
+        guard.setAgent(agent, _policy(100_000, true));
+        uint256 turbos = _open(SPY_LONG_3X, 50e6);
+        uint256 spent = guard.spentToday(agent);
+        uint256 cashBefore = usdg.balanceOf(address(guard));
+
+        vm.prank(agent);
+        (uint256 usdgOut, uint256 usdgIn) = guard.rollTurbo(SPY_LONG_3X, SPY_LONG_10X, turbos, 0, 0);
+
+        assertGt(usdgOut, 0);
+        assertEq(usdgIn, 0);
+        assertEq(usdg.balanceOf(address(guard)) - cashBefore, usdgOut, "the payout stays in the guard");
+        assertEq(_turboBalance(SPY_LONG_3X), 0);
+        assertEq(_turboBalance(SPY_LONG_10X), turbos);
+        assertEq(guard.spentToday(agent), spent, "receiving USDG spends nothing");
+        assertEq(guard.costBasis(SPY_LONG_3X), 0);
+        assertEq(
+            guard.costBasis(SPY_LONG_10X), 50e6 - usdgOut, "basis follows the position, net of the payout"
+        );
+    }
+
+    function test_Roll_ToLessLeverageCountsAgainstTheLimits() public {
+        vm.prank(owner);
+        guard.setAgent(agent, _policy(100_000, true));
+        uint256 turbos = _open(SPY_LONG_10X, 50e6);
+        _open(SPY_LONG_3X, 30e6); // 20 USDG left for today
+        uint256 part = turbos / 8;
+        (, uint256 cost,, string memory reason) = engine.quoteRoll(SPY_LONG_10X, SPY_LONG_3X, part);
+        assertEq(reason, "");
+        assertLt(cost, 20e6);
+
+        vm.startPrank(agent);
+        vm.expectRevert(abi.encodeWithSelector(AgentGuard.ExceedsPerTrade.selector, 51e6, 50e6));
+        guard.rollTurbo(SPY_LONG_10X, SPY_LONG_3X, part, 51e6, 0);
+        vm.expectRevert(abi.encodeWithSelector(AgentGuard.ExceedsDailyLimit.selector, 25e6, 20e6));
+        guard.rollTurbo(SPY_LONG_10X, SPY_LONG_3X, part, 25e6, 0);
+        (, uint256 paid) = guard.rollTurbo(SPY_LONG_10X, SPY_LONG_3X, part, cost, 0);
+        vm.stopPrank();
+
+        assertEq(paid, cost);
+        assertEq(guard.spentToday(agent), 80e6 + cost, "a paid roll uses the daily limit");
+        assertEq(usdg.allowance(address(guard), address(engine)), 0, "no leftover approval");
+        assertEq(_turboBalance(SPY_LONG_10X), turbos - part);
+    }
+
+    function test_Roll_TargetMustPassTheOpenChecks() public {
+        uint256 turbos = _open(SPY_LONG_3X, 50e6);
+        vm.prank(agent);
+        vm.expectRevert(abi.encodeWithSelector(AgentGuard.LeverageTooHigh.selector, 100_000, 50_000));
+        guard.rollTurbo(SPY_LONG_3X, SPY_LONG_10X, turbos, 0, 0);
+
+        engine.setActive(SPY_LONG_10X, false);
+        vm.prank(owner);
+        guard.setAgent(agent, _policy(100_000, true));
+        vm.prank(agent);
+        vm.expectRevert(abi.encodeWithSelector(AgentGuard.SeriesNotTradable.selector, SPY_LONG_10X));
+        guard.rollTurbo(SPY_LONG_3X, SPY_LONG_10X, turbos, 0, 0);
+    }
+
+    function test_Roll_NeedsClosePermissionAndAnUnpausedGuard() public {
+        uint256 turbos = _open(SPY_LONG_3X, 50e6);
+        vm.prank(owner);
+        guard.setAgent(agent, _policy(100_000, false));
+        vm.prank(agent);
+        vm.expectRevert(AgentGuard.CloseNotAllowed.selector);
+        guard.rollTurbo(SPY_LONG_3X, SPY_LONG_10X, turbos, 0, 0);
+
+        vm.startPrank(owner);
+        guard.setAgent(agent, _policy(100_000, true));
+        guard.setPaused(true);
+        vm.stopPrank();
+        vm.prank(agent);
+        vm.expectRevert(AgentGuard.GuardPaused.selector);
+        guard.rollTurbo(SPY_LONG_3X, SPY_LONG_10X, turbos, 0, 0);
+
+        vm.prank(stranger);
+        vm.expectRevert(AgentGuard.GuardPaused.selector);
+        guard.rollTurbo(SPY_LONG_3X, SPY_LONG_10X, turbos, 0, 0);
+    }
+
+    function test_CheckRollExplainsDecisions() public {
+        uint256 turbos = _open(SPY_LONG_3X, 50e6);
+        (bool ok, string memory reason) = guard.checkRoll(agent, SPY_LONG_3X, SPY_LONG_10X, turbos, 0);
+        assertFalse(ok);
+        assertEq(reason, "leverage is above the agent's maximum");
+
+        vm.prank(owner);
+        guard.setAgent(agent, _policy(100_000, true));
+        (ok, reason) = guard.checkRoll(agent, SPY_LONG_3X, SPY_LONG_10X, turbos, 0);
+        assertTrue(ok);
+        assertEq(reason, "");
+
+        (ok, reason) = guard.checkRoll(agent, SPY_LONG_3X, SPY_LONG_10X, turbos + 1, 0);
+        assertEq(reason, "guard holds fewer turbos of the source series");
+        (ok, reason) = guard.checkRoll(agent, SPY_LONG_3X, NVDA_LONG_3X, turbos, 0);
+        assertEq(reason, "engine: series are not interchangeable");
+        (ok, reason) = guard.checkRoll(agent, SPY_LONG_3X, SPY_LONG_10X, turbos, 60e6);
+        assertEq(reason, "amount exceeds the per-trade limit");
+
+        vm.prank(agent);
+        guard.rollTurbo(SPY_LONG_3X, SPY_LONG_10X, turbos, 0, 0);
+        (ok, reason) = guard.checkRoll(agent, SPY_LONG_10X, SPY_LONG_3X, turbos, 1e6);
+        assertEq(reason, "roll costs more than maxUsdgIn");
+
+        vm.prank(owner);
+        guard.setAgent(agent, _policy(100_000, false));
+        (ok, reason) = guard.checkRoll(agent, SPY_LONG_10X, SPY_LONG_3X, turbos, 1e6);
+        assertEq(reason, "agent may not close or roll positions");
+    }
+
     function test_LeverageView() public view {
         assertEq(guard.leverageBps(SPY_LONG_3X), 30_000);
         assertEq(guard.leverageBps(SPY_LONG_10X), 100_000);

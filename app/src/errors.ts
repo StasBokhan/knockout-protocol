@@ -19,6 +19,8 @@ const MESSAGES: Record<string, string> = {
   ERC4626ExceededMaxWithdraw: "That is more than you can withdraw right now: lent funds come back as traders close.",
   ERC4626ExceededMaxDeposit: "Deposits are paused or the vault is full.",
   Undercollateralized: "The stock sale would not cover the financing. The turbo is about to be knocked out.",
+  RollCostTooHigh: "Moving this position now costs more than quoted. Check the new quote and try again.",
+  NoLiquidity: "The DEX pools do not have enough liquidity for this amount. Try a smaller amount.",
 };
 
 /** One sentence that says what went wrong and what to do. */
@@ -28,6 +30,10 @@ export function explain(e: unknown): string {
     const revert = e.walk((err) => err instanceof ContractFunctionRevertedError);
     if (revert instanceof ContractFunctionRevertedError) {
       const name = revert.data?.errorName;
+      if (name === "RollRejected") {
+        const reason = String(revert.data?.args?.[0] ?? "");
+        return `This position cannot be moved there: ${reason}.`;
+      }
       if (name && MESSAGES[name]) return MESSAGES[name];
       if (name) return `The transaction was refused (${name}).`;
       if (revert.reason) return revert.reason;

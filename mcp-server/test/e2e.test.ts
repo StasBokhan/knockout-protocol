@@ -68,11 +68,19 @@ describe.skipIf(!RUN)("MCP server end-to-end on Anvil", { timeout: 120_000 }, ()
     await client?.close();
   });
 
-  it("exposes the seven tools", async () => {
+  it("exposes the nine tools", async () => {
     const { tools } = await client.listTools();
-    expect(tools.map((t) => t.name).sort()).toEqual(
-      ["close_turbo", "explain_risk", "get_limits", "get_positions", "list_turbos", "open_turbo", "quote_turbo"],
-    );
+    expect(tools.map((t) => t.name).sort()).toEqual([
+      "close_turbo",
+      "explain_risk",
+      "get_limits",
+      "get_positions",
+      "list_turbos",
+      "open_turbo",
+      "quote_roll",
+      "quote_turbo",
+      "roll_turbo",
+    ]);
   });
 
   it("reads the limits the guard enforces", async () => {
@@ -161,10 +169,54 @@ describe.skipIf(!RUN)("MCP server end-to-end on Anvil", { timeout: 120_000 }, ()
     expect(data.summary.join(" ")).toContain("Maximum loss: 50 USDG");
   });
 
-  it("closes a winning position", async () => {
-    const { isError, data } = await call("close_turbo", { seriesId: 0 });
+  it("quotes a roll into more leverage and refuses one above the agent's maximum", async () => {
+    // SPY at 660: the 3x position (F 400) moves into the 5x series (F 480) and the extra loan comes back.
+    const { data, text } = await call("quote_roll", { fromSeriesId: 0, toSeriesId: 1 });
+    expect(data.possible).toBe(true);
+    expect(data.usdgPaid).toBe(0);
+    expect(data.usdgReceived).toBeCloseTo(0.24703 * 80 - data.feeUsdg, 1); // turbos * (480 - 400) - fee
+    expect(data.to.leverage).toBeCloseTo(3.67, 2);
+    expect(data.guardCheck.allowed).toBe(true);
+    expect(text).toContain("pays");
+
+    const tooHigh = await call("quote_roll", { fromSeriesId: 0, toSeriesId: 4 }); // SPY 10x series is 5.5x now
+    expect(tooHigh.data.guardCheck).toEqual({ allowed: false, reason: "leverage is above the agent's maximum" });
+  });
+
+  it("rolls without a DEX trade, even with the daily limit used up", async () => {
+    const stockBefore = await publicClient.readContract({
+      address: deployment.spy,
+      abi: erc20Abi,
+      functionName: "balanceOf",
+      args: [deployment.engine],
+    });
+    const { isError, data } = await call("roll_turbo", { fromSeriesId: 0, toSeriesId: 1 });
     expect(isError).toBe(false);
-    expect(data.usdgReceived).toBeGreaterThan(63);
+    expect(data.usdgReceived).toBeGreaterThan(19);
+    expect(data.remainingTodayUsdg).toBe(0); // receiving USDG spends nothing
+    const stockAfter = await publicClient.readContract({
+      address: deployment.spy,
+      abi: erc20Abi,
+      functionName: "balanceOf",
+      args: [deployment.engine],
+    });
+    expect(stockAfter).toBe(stockBefore);
+  });
+
+  it("blocks a roll that costs more than what is left of today's limit", async () => {
+    const quote = await call("quote_roll", { fromSeriesId: 1, toSeriesId: 0 });
+    expect(quote.data.usdgPaid).toBeGreaterThan(19);
+    expect(quote.data.guardCheck.allowed).toBe(false);
+    const { isError, text } = await call("roll_turbo", { fromSeriesId: 1, toSeriesId: 0 });
+    expect(isError).toBe(true);
+    expect(text).toContain("daily limit");
+  });
+
+  it("closes a winning position", async () => {
+    const { isError, data } = await call("close_turbo", { seriesId: 1 });
+    expect(isError).toBe(false);
+    // turbos * (660 * (1 - 0.3%) - 480) less the fee; with the roll's 19.6 USDG the profit matches a plain close
+    expect(data.usdgReceived).toBeGreaterThan(43);
   });
 
   it("caps the loss at the premium after a knock-out", async () => {

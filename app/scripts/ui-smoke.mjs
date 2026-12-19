@@ -64,18 +64,41 @@ await page.locator(".holdings button::-p-text(Sell)").click();
 step(await toast("Sold"));
 await sleep(2_500);
 
-step("buy again, then a 6% crash knocks the 10x out");
+step("buy again and move it to lower leverage without a DEX trade");
 market("reset");
 await sleep(4_000);
 await click("250");
 await sleep(2_500);
 await click("Buy turbo");
 step(await toast("Bought"));
+await sleep(2_500);
+await page.locator(".holdings button::-p-text(Change leverage)").click();
+await page.waitForFunction(() => document.querySelector(".roll-panel .primary")?.textContent?.includes("USDG"), {
+  timeout: 30_000,
+});
+await shot("4-roll");
+await page.locator(".roll-panel .primary").click();
+step(await toast("Moved"));
+await sleep(2_500);
+
+step("buy the 10x once more, then a 6% crash knocks it out while the moved position survives");
+await click("100");
+await sleep(2_500);
+await click("Buy turbo");
+step(await toast("Bought"));
 step(`market down 6%: ${market("down", "6").trim().split("\n").slice(1).join(" | ")}`);
 await sleep(5_000);
-await shot("4-crash");
+await shot("5-crash");
 await page.locator(".holdings button::-p-text(Collect residual)").click();
 step(await toast("Collected"));
+await sleep(2_500);
+const survivors = await page.$$eval(".holdings tbody tr", (rows) =>
+  rows.filter((r) => r.textContent.includes("Change leverage")).map((r) => r.querySelector("th")?.textContent),
+);
+if (survivors.length !== 1) throw new Error(`expected the moved position to survive, found ${survivors.length}`);
+step(`still open: ${survivors[0]}`);
+await page.locator(".holdings button::-p-text(Sell)").click();
+step(await toast("Sold"));
 await sleep(2_000);
 
 step("deposit 1,000 USDG into the LP vault");
@@ -84,7 +107,7 @@ await sleep(1_500);
 await page.locator(".vault-panel .primary").click();
 step(await toast("Deposited"));
 await sleep(2_500);
-await shot("5-earn");
+await shot("6-earn");
 
 step("the agent trades through its guard");
 market("reset");
@@ -92,11 +115,11 @@ agent("openTurbo(uint256,uint256,uint256)", "4", "200000000", "0"); // the relis
 agent("openTurbo(uint256,uint256,uint256)", "1", "150000000", "0"); // 5x
 await page.locator("nav button::-p-text(Agents)").click();
 await sleep(5_000);
-await shot("6-agents");
+await shot("7-agents");
 
 await page.locator("nav button::-p-text(Trade)").click();
 await sleep(3_000);
-await shot("7-trade-after");
+await shot("8-trade-after");
 
 await browser.close();
 if (errors.length) {

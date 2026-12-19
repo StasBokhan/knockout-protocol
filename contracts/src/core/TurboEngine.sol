@@ -8,11 +8,10 @@ import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import {SafeCast} from "@openzeppelin/contracts/utils/math/SafeCast.sol";
 import {Ownable, Ownable2Step} from "@openzeppelin/contracts/access/Ownable2Step.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
-import {Strings} from "@openzeppelin/contracts/utils/Strings.sol";
 import {ITurboEngine} from "../interfaces/ITurboEngine.sol";
 import {IPriceFeed} from "../interfaces/IPriceFeed.sol";
 import {ISwapAdapter} from "../interfaces/ISwapAdapter.sol";
-import {TurboToken} from "./TurboToken.sol";
+import {TurboToken, TurboTokenFactory} from "./TurboToken.sol";
 
 interface ILendingVault {
     function asset() external view returns (address);
@@ -28,6 +27,8 @@ interface ILendingVault {
 ///         Redeeming sells the stock, repays u * F_t to the vault and pays the rest to the holder.
 ///         When the oracle price touches the barrier B (> F), anyone can knock the series out: the engine sells
 ///         all of its stock, repays the vault and keeps the residual for the holders.
+///         Rolling moves turbos to another series on the same underlying without trading: the stock stays put and
+///         only the difference in debt changes hands, so changing leverage costs no DEX fees.
 ///
 ///         Holders can never lose more than they paid. The vault is protected by the gap between B and F,
 ///         by price bands on every DEX execution, and by the insurance fund for gaps beyond the barrier.
@@ -84,6 +85,7 @@ contract TurboEngine is ITurboEngine, Ownable2Step, ReentrancyGuard {
 
     IERC20 internal immutable _usdg;
     ILendingVault public immutable vault;
+    TurboTokenFactory public immutable tokenFactory;
     /// @notice 10 ** (18 - USDG decimals): converts USD (1e18) into USDG units.
     uint256 public immutable usdgScale;
 
@@ -126,6 +128,14 @@ contract TurboEngine is ITurboEngine, Ownable2Step, ReentrancyGuard {
     event RedeemExecuted(
         uint256 indexed seriesId, uint256 units, uint256 proceeds, uint256 repaid, uint256 fee
     );
+    event RollExecuted(
+        uint256 indexed fromId,
+        uint256 indexed toId,
+        uint256 units,
+        uint256 repaid,
+        uint256 borrowed,
+        uint256 fee
+    );
     event KnockOutSettled(
         uint256 indexed seriesId,
         uint256 units,
@@ -157,6 +167,8 @@ contract TurboEngine is ITurboEngine, Ownable2Step, ReentrancyGuard {
     error Undercollateralized(uint256 seriesId);
     error TooManyLiveSeries();
     error SwapMismatch();
+    error RollRejected(string reason);
+    error RollCostTooHigh(uint256 usdgIn, uint256 maxUsdgIn);
     error NotGuardian();
     error RenounceDisabled();
 
@@ -174,6 +186,7 @@ contract TurboEngine is ITurboEngine, Ownable2Step, ReentrancyGuard {
         usdgScale = 10 ** (18 - IERC20Metadata(address(usdg_)).decimals());
         priceFeed = priceFeed_;
         swapAdapter = swapAdapter_;
+        tokenFactory = new TurboTokenFactory();
         marketHours = MarketHours({openSecond: 1 hours, closeSecond: 5 days + 1 hours, alwaysOpen: false});
     }
 
@@ -194,14 +207,10 @@ contract TurboEngine is ITurboEngine, Ownable2Step, ReentrancyGuard {
         if (spot <= barrier) revert InvalidParams(); // the series would be born knocked out
 
         seriesId = _series.length;
-        string memory sym = IERC20Metadata(underlying).symbol();
-        string memory idStr = Strings.toString(seriesId);
-        TurboToken turbo = new TurboToken(
-            string.concat("Turbo Long ", sym, " #", idStr), string.concat("TL-", sym, "-", idStr)
-        );
+        address turbo = tokenFactory.deploy(underlying, seriesId);
 
         SeriesState storage s = _series.push();
-        s.turbo = address(turbo);
+        s.turbo = turbo;
         s.underlying = underlying;
         s.startTime = uint64(block.timestamp);
         s.active = true;
@@ -210,7 +219,7 @@ contract TurboEngine is ITurboEngine, Ownable2Step, ReentrancyGuard {
         s.financingRate = financingRate;
         _addLive(seriesId);
 
-        emit SeriesCreated(seriesId, address(turbo), underlying, true);
+        emit SeriesCreated(seriesId, turbo, underlying, true);
     }
 
     function setActive(uint256 seriesId, bool active) external onlyOwner {
@@ -385,6 +394,30 @@ contract TurboEngine is ITurboEngine, Ownable2Step, ReentrancyGuard {
         _knockOut(seriesId, s, spot, _knockOutMinProceeds(s, spot));
     }
 
+    /// @inheritdoc ITurboEngine
+    /// @dev No DEX trade: the stock backing stays in the engine and moves to the target series, the vault lends or
+    ///      is repaid the difference between the two debts, and the holder receives or pays that difference less
+    ///      one mint fee on the notional. No fill confirms the oracle here, so the target's barrier must clear the
+    ///      oracle price by the market's execution band. Reverts with the same reason quoteRoll gives.
+    function roll(
+        uint256 fromId,
+        uint256 toId,
+        uint256 turbosIn,
+        uint256 maxUsdgIn,
+        uint256 minUsdgOut,
+        address to
+    ) external nonReentrant returns (uint256 usdgOut, uint256 usdgIn) {
+        (string memory reason, uint256 repay, uint256 borrow, uint256 spot) =
+            _rollCheck(fromId, toId, turbosIn);
+        if (bytes(reason).length != 0) revert RollRejected(reason);
+        uint256 fee = _rollFee(turbosIn, spot);
+        _moveBacking(fromId, toId, turbosIn, repay, borrow);
+        (usdgOut, usdgIn) = _settleRoll(repay, borrow, fee, maxUsdgIn, minUsdgOut, to);
+        TurboToken(_series[toId].turbo).mint(to, turbosIn);
+        emit Rolled(fromId, toId, msg.sender, to, turbosIn, usdgOut, usdgIn);
+        emit RollExecuted(fromId, toId, turbosIn, repay, borrow, fee);
+    }
+
     // ===================================================================== views
 
     function usdg() external view returns (address) {
@@ -472,6 +505,26 @@ contract TurboEngine is ITurboEngine, Ownable2Step, ReentrancyGuard {
         if (proceeds <= repay) return (0, 0);
         fee = Math.min(Math.mulDiv(proceeds, redeemFeeBps, BPS, Math.Rounding.Ceil), proceeds - repay);
         usdgOut = proceeds - repay - fee;
+    }
+
+    /// @inheritdoc ITurboEngine
+    /// @dev Exact as long as the oracle price and the block time are unchanged (the price only sets the fee).
+    function quoteRoll(uint256 fromId, uint256 toId, uint256 turbosIn)
+        external
+        view
+        returns (uint256 usdgOut, uint256 usdgIn, uint256 fee, string memory reason)
+    {
+        uint256 repay;
+        uint256 borrow;
+        uint256 spot;
+        (reason, repay, borrow, spot) = _rollCheck(fromId, toId, turbosIn);
+        if (bytes(reason).length != 0) return (0, 0, 0, reason);
+        if (borrow > repay && borrow - repay > vault.availableToLend()) {
+            return (0, 0, 0, "LP vault has not enough free liquidity");
+        }
+        fee = _rollFee(turbosIn, spot);
+        if (borrow >= repay + fee) usdgOut = borrow - repay - fee;
+        else usdgIn = repay + fee - borrow;
     }
 
     /// @notice USDG owed to the vault across all live series, including accrued financing.
@@ -576,31 +629,40 @@ contract TurboEngine is ITurboEngine, Ownable2Step, ReentrancyGuard {
         view
         returns (string memory reason, uint256 spot, uint256 f)
     {
+        (reason, spot, f,) = _tradeCheck(seriesId);
+        if (bytes(reason).length != 0) return (reason, 0, 0);
+        Market storage m = _markets[_series[seriesId].underlying];
+        if (m.openInterest >= m.openInterestCap) return ("open interest cap is reached", 0, 0);
+        if (vault.availableToLend() == 0) return ("LP vault has no free liquidity", 0, 0);
+    }
+
+    /// @dev Whether a series can take on new positions right now (mint or roll into it), and why not.
+    function _tradeCheck(uint256 seriesId)
+        internal
+        view
+        returns (string memory reason, uint256 spot, uint256 f, uint256 b)
+    {
         SeriesState storage s = _get(seriesId);
-        if (s.knockedOut) return ("series is knocked out", 0, 0);
-        if (!s.active) return ("series is inactive", 0, 0);
+        if (s.knockedOut) return ("series is knocked out", 0, 0, 0);
+        if (!s.active) return ("series is inactive", 0, 0, 0);
         Market storage m = _markets[s.underlying];
-        if (!m.enabled) return ("market is not enabled", 0, 0);
-        if (m.paused) return ("market is paused", 0, 0);
-        if (!isMarketOpen()) return ("market is closed (stock tokens trade 24/5)", 0, 0);
+        if (!m.enabled) return ("market is not enabled", 0, 0, 0);
+        if (m.paused) return ("market is paused", 0, 0, 0);
+        if (!isMarketOpen()) return ("market is closed (stock tokens trade 24/5)", 0, 0, 0);
         try priceFeed.isPaused(s.underlying) returns (bool p) {
-            if (p) return ("oracle is paused by the issuer (corporate action)", 0, 0);
+            if (p) return ("oracle is paused by the issuer (corporate action)", 0, 0, 0);
         } catch {
-            return ("price is unavailable", 0, 0);
+            return ("price is unavailable", 0, 0, 0);
         }
         uint256 updatedAt;
         try priceFeed.getPrice(s.underlying) returns (uint256 p, uint256 t) {
             (spot, updatedAt) = (p, t);
         } catch {
-            return ("price is unavailable", 0, 0);
+            return ("price is unavailable", 0, 0, 0);
         }
-        if (updatedAt + m.maxStaleness < block.timestamp) return ("oracle price is stale", 0, 0);
-        uint256 b;
+        if (updatedAt + m.maxStaleness < block.timestamp) return ("oracle price is stale", 0, 0, 0);
         (f, b) = _levels(s);
-        if (spot <= b) return ("knock-out barrier has been touched", 0, 0);
-        if (m.openInterest >= m.openInterestCap) return ("open interest cap is reached", 0, 0);
-        if (vault.availableToLend() == 0) return ("LP vault has no free liquidity", 0, 0);
-        return ("", spot, f);
+        if (spot <= b) return ("knock-out barrier has been touched", 0, 0, 0);
     }
 
     /// @dev Buys must fill within the band around the oracle on both sides. A fill far below the oracle means
@@ -796,6 +858,88 @@ contract TurboEngine is ITurboEngine, Ownable2Step, ReentrancyGuard {
         if (usdgOut < minUsdgOut) revert Slippage(usdgOut, minUsdgOut);
         if (usdgOut > 0) _usdg.safeTransfer(to, usdgOut);
         emit Redeemed(seriesId, msg.sender, to, turbosIn, usdgOut);
+    }
+
+    /// @dev Why a roll cannot happen right now ("" if it can), and the debt it moves.
+    function _rollCheck(uint256 fromId, uint256 toId, uint256 turbosIn)
+        internal
+        view
+        returns (string memory reason, uint256 repay, uint256 borrow, uint256 spot)
+    {
+        SeriesState storage src = _get(fromId);
+        SeriesState storage dst = _get(toId);
+        if (turbosIn == 0) return ("amount is zero", 0, 0, 0);
+        if (fromId == toId) return ("source and target are the same series", 0, 0, 0);
+        if (src.underlying != dst.underlying) return ("series have different underlyings", 0, 0, 0);
+        if (src.knockedOut) return ("source series is knocked out", 0, 0, 0);
+        if (turbosIn > src.units) return ("amount exceeds the source series' open turbos", 0, 0, 0);
+        uint256 fTo;
+        uint256 bTo;
+        (reason, spot, fTo, bTo) = _tradeCheck(toId);
+        if (bytes(reason).length != 0) return (string.concat("target ", reason), 0, 0, 0);
+        (uint256 fFrom, uint256 bFrom) = _levels(src);
+        if (spot <= bFrom) return ("source series has touched its barrier and will be knocked out", 0, 0, 0);
+        if (!_clearsBand(spot, bTo, _markets[dst.underlying].maxDeviationBps)) {
+            return ("target barrier is too close to the price", 0, 0, 0);
+        }
+        (repay, borrow) = _rollDebts(src, dst, turbosIn, fFrom, fTo);
+    }
+
+    /// @dev Burns the turbos and moves their stock backing and debt to the target series.
+    function _moveBacking(uint256 fromId, uint256 toId, uint256 turbosIn, uint256 repay, uint256 borrow)
+        internal
+    {
+        SeriesState storage src = _series[fromId];
+        TurboToken(src.turbo).burn(msg.sender, turbosIn); // reverts if the caller holds less
+        // Borrow before the debt moves: the vault checks utilization against the debt before this loan.
+        if (borrow > repay) vault.lend(borrow - repay);
+        src.units -= turbosIn.toUint128(); // turbosIn <= supply == units
+        _series[toId].units += turbosIn.toUint128();
+        if (src.units == 0 && !src.active) _removeLive(fromId);
+    }
+
+    /// @dev Settles the debt difference: the holder receives the extra loan or pays the repayment, less the fee.
+    function _settleRoll(
+        uint256 repay,
+        uint256 borrow,
+        uint256 fee,
+        uint256 maxUsdgIn,
+        uint256 minUsdgOut,
+        address to
+    ) internal returns (uint256 usdgOut, uint256 usdgIn) {
+        if (borrow >= repay + fee) {
+            usdgOut = borrow - repay - fee;
+            if (usdgOut < minUsdgOut) revert Slippage(usdgOut, minUsdgOut);
+        } else {
+            usdgIn = repay + fee - borrow;
+            if (minUsdgOut > 0) revert Slippage(0, minUsdgOut);
+            if (usdgIn > maxUsdgIn) revert RollCostTooHigh(usdgIn, maxUsdgIn);
+            _usdg.safeTransferFrom(msg.sender, address(this), usdgIn);
+        }
+        if (repay > borrow) _usdg.safeTransfer(address(vault), repay - borrow);
+        _bookFee(fee);
+        if (usdgOut > 0) _usdg.safeTransfer(to, usdgOut);
+    }
+
+    /// @dev Debt released by the source series and taken on by the target, as differences of `_debtOf`.
+    function _rollDebts(
+        SeriesState storage src,
+        SeriesState storage dst,
+        uint256 units,
+        uint256 fFrom,
+        uint256 fTo
+    ) internal view returns (uint256 repay, uint256 borrow) {
+        repay = _debtOf(src.units, fFrom) - _debtOf(src.units - units, fFrom);
+        borrow = _debtOf(dst.units + units, fTo) - _debtOf(dst.units, fTo);
+    }
+
+    /// @dev One mint fee on the notional moved.
+    function _rollFee(uint256 units, uint256 spot) internal view returns (uint256) {
+        return Math.mulDiv(Math.mulDiv(units, spot, WAD * usdgScale), mintFeeBps, BPS, Math.Rounding.Ceil);
+    }
+
+    function _clearsBand(uint256 spot, uint256 barrier, uint256 bandBps) internal pure returns (bool) {
+        return spot * (BPS - bandBps) / BPS > barrier;
     }
 
     function _bookFee(uint256 fee) internal {

@@ -85,6 +85,34 @@ export async function sellTurbo(
   return { received: redeemed?.args.usdgOut ?? 0n };
 }
 
+/** Moves turbos into another series without a DEX trade: pays or receives the difference in the loan. */
+export async function rollTurbo(
+  pc: PublicClient,
+  wallet: Wallet,
+  d: Deployment,
+  fromId: number,
+  toId: number,
+  turbosIn: bigint,
+  quoted: { usdgOut: bigint; usdgIn: bigint },
+  slippageBps: number,
+  notify: Notify,
+) {
+  const maxUsdgIn = quoted.usdgIn === 0n ? 0n : (quoted.usdgIn * BigInt(10_000 + slippageBps)) / 10_000n + 1n;
+  const minUsdgOut = (quoted.usdgOut * BigInt(10_000 - slippageBps)) / 10_000n;
+  if (maxUsdgIn > 0n) await ensureAllowance(pc, wallet, d.usdg, d.engine, maxUsdgIn, notify);
+  notify("Moving the position…");
+  const { request } = await pc.simulateContract({
+    account: wallet.client.account ?? wallet.address,
+    address: d.engine,
+    abi: turboEngineAbi,
+    functionName: "roll",
+    args: [BigInt(fromId), BigInt(toId), turbosIn, maxUsdgIn, minUsdgOut, wallet.address],
+  });
+  const receipt = await sendAndWait(pc, wallet, request);
+  const [rolled] = parseEventLogs({ abi: turboEngineAbi, eventName: "Rolled", logs: receipt.logs });
+  return { usdgOut: rolled?.args.usdgOut ?? 0n, usdgIn: rolled?.args.usdgIn ?? 0n };
+}
+
 export async function depositToVault(pc: PublicClient, wallet: Wallet, d: Deployment, amount: bigint, notify: Notify) {
   await ensureAllowance(pc, wallet, d.usdg, d.vault, amount, notify);
   notify("Depositing…");
